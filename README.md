@@ -120,6 +120,9 @@ i znikają po wyczyszczeniu danych strony — dlatego aplikacja robi automatyczn
 3. **Przypomnienie** — jeśli od kilku dni (domyślnie 3 na telefonie, 7 na komputerze; do zmiany w Ustawieniach) nie zrobiono eksportu, udostępnienia ani zapisu pliku, po starcie pojawia się komunikat
    z przyciskiem *Zrób kopię* (na telefonach otwiera menu udostępniania). Najpewniejsza kopia na iOS/Androidzie to `.md` zapisany w chmurze lub wysłany sobie.
 
+4. **Kopia w Dropbox** (Ustawienia → *Kopia w Dropbox*) — działa na telefonie i komputerze, bez pytania o zgodę przy każdym zapisie. Logowanie OAuth 2 z PKCE (w kodzie jest tylko publiczny *App key*), dostęp tylko do folderu aplikacji `Apps/<nazwa>` w Dropbox. Każde urządzenie zapisuje własny plik `kopia-<nazwa>.md` po zmianach (z opóźnieniem ok. minuty), przy zamknięciu aplikacji i po powrocie internetu. Opcjonalnie plik jest szyfrowany hasłem w przeglądarce (PBKDF2 + AES-256-GCM, `kopia-<nazwa>.enc.json`). „Przywróć z Dropbox…” pobiera wybrany plik i importuje go jak zwykły `.md`.
+   Konfiguracja w konsoli Dropbox (dropbox.com/developers): aplikacja *Scoped access → App folder*, uprawnienia `files.content.write`, `files.content.read`, `files.metadata.read`, a w *Redirect URIs* adres aplikacji (np. `https://ksus.github.io/Notatnik/`). Po zmianie uprawnień trzeba połączyć się ponownie. Własny App key (np. w forku) wpiszesz w Ustawieniach → Zaawansowane.
+
 Eksport `.md` nadal warto robić ręcznie od czasu do czasu.
 
 ## Autor

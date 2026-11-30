@@ -337,6 +337,7 @@
   function bkAfterSave() {
     clearTimeout(bkSnapTimer); bkSnapTimer = setTimeout(() => bkSnapshot('auto'), BK.SNAP_DELAY);
     if (bkHandle) { clearTimeout(bkFileTimer); bkFileTimer = setTimeout(bkWriteFile, BK.FILE_DELAY); }
+    dbxAfterSave();
   }
 
   async function bkRestore(snap) {
@@ -358,6 +359,7 @@
         { action: 'Zezwól', duration: 15000, onAction: async () => { if (await bkGrantFile()) toast('Zapisano kopię do pliku'); } }), 1500);
     });
     setTimeout(() => bkSnapshot('start'), 3000);
+    dbxInit();
     document.addEventListener('visibilitychange', () => {
       if (document.visibilityState === 'hidden') { bkSnapshot('auto'); if (bkHandle) bkWriteFile(); }
     });
@@ -420,6 +422,257 @@
           [[0, 'domyślnie (' + (bkTouch() ? 3 : 7) + ' dni)'], [2, '2 dni'], [3, '3 dni'], [5, '5 dni'], [7, '7 dni'], [14, '14 dni'], [-1, 'nigdy']]
             .map(([v, t]) => h('option', { value: String(v), selected: (Number(state.settings.bkRemindDays) || 0) === v }, t)))),
       h('p', { class: 'hint' }, 'Kopie w przeglądarce znikną razem z jej danymi — dlatego od czasu do czasu zrób też eksport .md lub „Udostępnij…”.'));
+  }
+
+  /* ================= Warstwa 4: kopia w Dropbox =================
+     Logowanie OAuth 2 + PKCE (bez sekretu w kodzie), dostęp tylko do folderu aplikacji (Apps/<nazwa>).
+     Każde urządzenie zapisuje własny plik kopia-<nazwa>.md (albo kopia-<nazwa>.enc.json, gdy włączono szyfrowanie hasłem),
+     więc kilka urządzeń nie nadpisuje sobie kopii. Dane logowania są tylko w localStorage tego urządzenia. */
+  const DBX = {
+    KEY: 'drzewko.dropbox.v1', OAUTH: 'drzewko.dropbox.oauth', CLIENT_ID: 'dsmvwpdz67yc3xv', DELAY: 60000, ITER: 250000,
+    AUTH: 'https://www.dropbox.com/oauth2/authorize', API: 'https://api.dropboxapi.com', CONTENT: 'https://content.dropboxapi.com',
+  };
+  let dbx = { refresh: '', access: '', exp: 0, clientId: '', dev: '', enc: false, pass: '', sig: '', last: 0, stale: [] };
+  let dbxTimer = 0, dbxBusy = false, dbxStatus = '', dbxMsg = '';      // dbxStatus: '', 'ok', 'err', 'auth', 'nopass', 'scope'
+  try { Object.assign(dbx, JSON.parse(localStorage.getItem(DBX.KEY) || '{}')); } catch (e) { /* ignoruj */ }
+  if (!Array.isArray(dbx.stale)) dbx.stale = [];
+  const dbxSave = () => { try { localStorage.setItem(DBX.KEY, JSON.stringify(dbx)); } catch (e) { /* ignoruj */ } };
+  const dbxConnected = () => !!dbx.refresh;
+  const dbxClientId = () => (dbx.clientId || DBX.CLIENT_ID).trim();
+  const dbxRedirect = () => new URL('./', location.href).href;          // np. https://ksus.github.io/Notatnik/
+  const dbxSlug = (s) => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/ł/g, 'l')
+    .replace(/[^a-z0-9_-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 30);
+  const dbxDev = () => dbx.dev || (dbx.dev = dbxSlug((bkTouch() ? 'telefon-' : 'komputer-') + uid().slice(0, 4)));
+  const dbxPath = (enc) => `/kopia-${dbxDev()}${enc ? '.enc.json' : '.md'}`;
+  // nagłówek Dropbox-API-Arg musi być czystym ASCII
+  const dbxArg = (o) => JSON.stringify(o).replace(/[\u007f-￿]/g, (c) => '\\u' + ('0000' + c.charCodeAt(0).toString(16)).slice(-4));
+
+  const b64 = (u8) => { let s = ''; for (let i = 0; i < u8.length; i += 0x8000) s += String.fromCharCode.apply(null, u8.subarray(i, i + 0x8000)); return btoa(s); };
+  const unb64 = (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
+  const b64u = (u8) => b64(u8).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  const sha256 = async (data) => new Uint8Array(await crypto.subtle.digest('SHA-256', typeof data === 'string' ? new TextEncoder().encode(data) : data));
+
+  // Szyfrowanie hasłem: PBKDF2-SHA256 → AES-256-GCM. Plik to JSON z solą, IV i szyfrogramem (base64).
+  async function dbxKey(pass, salt, iter) {
+    const base = await crypto.subtle.importKey('raw', new TextEncoder().encode(pass), 'PBKDF2', false, ['deriveKey']);
+    return crypto.subtle.deriveKey({ name: 'PBKDF2', salt, iterations: iter, hash: 'SHA-256' }, base, { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
+  }
+  async function dbxEncrypt(text, pass) {
+    const salt = crypto.getRandomValues(new Uint8Array(16)), iv = crypto.getRandomValues(new Uint8Array(12));
+    const key = await dbxKey(pass, salt, DBX.ITER);
+    const ct = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, new TextEncoder().encode(text)));
+    return JSON.stringify({ drzewko: 'enc1', kdf: 'PBKDF2-SHA256', iter: DBX.ITER, salt: b64(salt), iv: b64(iv), data: b64(ct) });
+  }
+  async function dbxDecrypt(obj, pass) {
+    if (!(obj.iter >= 1e5 && obj.iter <= 2e6)) throw new Error('Nieobsługiwane parametry szyfrowania');
+    const key = await dbxKey(pass, unb64(obj.salt), obj.iter);
+    return new TextDecoder().decode(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: unb64(obj.iv) }, key, unb64(obj.data)));
+  }
+  const dbxEncObj = (text) => { try { const o = JSON.parse(text); return o && o.drzewko === 'enc1' ? o : null; } catch (e) { return null; } };
+
+  // --- logowanie ---
+  async function dbxConnect() {
+    try {
+      const ver = b64u(crypto.getRandomValues(new Uint8Array(48))), st = b64u(crypto.getRandomValues(new Uint8Array(16)));
+      const redirect = dbxRedirect();
+      localStorage.setItem(DBX.OAUTH, JSON.stringify({ ver, st, redirect, ts: Date.now() }));
+      const u = new URL(DBX.AUTH);
+      u.search = new URLSearchParams({
+        client_id: dbxClientId(), response_type: 'code', redirect_uri: redirect, state: st,
+        code_challenge: b64u(await sha256(ver)), code_challenge_method: 'S256', token_access_type: 'offline',
+      }).toString();
+      location.href = u.href;
+    } catch (e) { toast('Nie udało się rozpocząć logowania do Dropbox.'); }
+  }
+  const dbxExpiry = (j) => Date.now() + Math.max(60, (j.expires_in || 14400) - 120) * 1000;
+
+  // po powrocie z Dropbox adres ma ?code=…&state=… — wymieniamy kod na token (refresh token zostaje na stałe)
+  async function dbxHandleRedirect() {
+    const q = new URLSearchParams(location.search);
+    if (!q.has('state') || !(q.has('code') || q.has('error'))) return false;
+    let o = null; try { o = JSON.parse(localStorage.getItem(DBX.OAUTH) || 'null'); } catch (e) { /* ignoruj */ }
+    if (!o || q.get('state') !== o.st) return false;                  // to nie nasz powrót — nie ruszamy
+    try { localStorage.removeItem(DBX.OAUTH); history.replaceState(null, '', location.pathname); } catch (e) { /* ignoruj */ }
+    if (q.has('error') || Date.now() - o.ts > 15 * 60e3) { toast('Połączenie z Dropbox nie zostało dokończone.'); return false; }
+    try {
+      const r = await fetch(DBX.API + '/oauth2/token', { method: 'POST', body: new URLSearchParams({
+        code: q.get('code'), grant_type: 'authorization_code', code_verifier: o.ver, client_id: dbxClientId(), redirect_uri: o.redirect }) });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok || !j.refresh_token) throw new Error(j.error_description || j.error || ('HTTP ' + r.status));
+      Object.assign(dbx, { refresh: j.refresh_token, access: j.access_token, exp: dbxExpiry(j), sig: '' });
+      dbxDev(); dbxSave();
+      if (!state.roots.length) { toast('Połączono z Dropbox — pierwsza kopia powstanie po dodaniu notatek.', { duration: 6000 }); return true; }
+      const ok = await dbxUpload({ force: true });
+      toast(ok ? 'Połączono z Dropbox — pierwsza kopia wysłana.' : 'Połączono z Dropbox, ale kopia się nie wysłała: ' + dbxMsg, { duration: 8000 });
+      return true;
+    } catch (e) { toast('Nie udało się połączyć z Dropbox: ' + e.message, { duration: 8000 }); return false; }
+  }
+
+  function dbxDrop() { Object.assign(dbx, { refresh: '', access: '', exp: 0, sig: '', last: 0 }); dbxSave(); }
+  async function dbxToken(force = false) {
+    if (!force && dbx.access && Date.now() < dbx.exp) return dbx.access;
+    const r = await fetch(DBX.API + '/oauth2/token', { method: 'POST',
+      body: new URLSearchParams({ grant_type: 'refresh_token', refresh_token: dbx.refresh, client_id: dbxClientId() }) });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok || !j.access_token) {
+      if (j.error === 'invalid_grant') { dbxDrop(); const e = new Error('Dostęp do Dropbox wygasł lub został cofnięty — połącz ponownie.'); e.auth = true; throw e; }
+      throw new Error('Dropbox: nie udało się odnowić logowania (' + r.status + ')');
+    }
+    dbx.access = j.access_token; dbx.exp = dbxExpiry(j); dbxSave();
+    return dbx.access;
+  }
+  async function dbxFetch(url, init, retry = true) {
+    const tok = await dbxToken();
+    const r = await fetch(url, { ...init, headers: { ...(init.headers || {}), Authorization: 'Bearer ' + tok } });
+    if (r.status === 401 && retry) { const t = await r.clone().text().catch(() => ''); if (!/missing_scope/.test(t)) { await dbxToken(true); return dbxFetch(url, init, false); } }
+    if (r.ok) return r;
+    const t = await r.text().catch(() => '');
+    const e = new Error('Dropbox: błąd ' + r.status); e.status = r.status;
+    if (/missing_scope/.test(t)) { e.scope = (t.match(/files\.[a-z_.]+/) || [''])[0]; e.message = `Brak uprawnienia ${e.scope || 'w aplikacji Dropbox'} — włącz je w konsoli Dropbox (Permissions) i połącz ponownie.`; }
+    else if (r.status === 429) e.message = 'Dropbox: zbyt wiele zapytań, spróbuj za chwilę.';
+    else if (/insufficient_space/.test(t)) e.message = 'Dropbox: brak miejsca na koncie.';
+    throw e;
+  }
+  const dbxErrText = (e) => (e instanceof TypeError || !navigator.onLine) ? 'Brak połączenia z internetem.' : e.message;
+
+  // --- wysyłka ---
+  async function dbxUpload({ force = false } = {}) {
+    if (!dbxConnected() || dbxBusy || !state.roots.length) return false;   // pusty notatnik nigdy nie nadpisuje kopii
+    if (dbx.enc && !dbx.pass) { dbxStatus = 'nopass'; return false; }
+    dbxBusy = true;
+    try {
+      const md = toMarkdown(state.roots);
+      const sig = b64(await sha256(md)) + (dbx.enc ? ':e' : ':p');
+      if (!force && sig === dbx.sig) { dbxStatus = 'ok'; return true; }
+      const payload = dbx.enc ? await dbxEncrypt(md, dbx.pass) : md;
+      await dbxFetch(DBX.CONTENT + '/2/files/upload', { method: 'POST',
+        headers: { 'Content-Type': 'application/octet-stream', 'Dropbox-API-Arg': dbxArg({ path: dbxPath(dbx.enc), mode: 'overwrite', autorename: false, mute: true }) },
+        body: new Blob([payload], { type: 'application/octet-stream' }) });
+      dbx.sig = sig; dbx.last = Date.now(); dbxStatus = 'ok'; dbxMsg = '';
+      // pliki po zmianie nazwy urządzenia / trybu szyfrowania (m.in. jawna kopia po włączeniu szyfrowania) usuwamy
+      const keep = [];
+      for (const p of dbx.stale) {
+        if (p === dbxPath(dbx.enc)) continue;
+        try { await dbxFetch(DBX.API + '/2/files/delete_v2', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ path: p }) }); }
+        catch (e) { if (e.status !== 409) keep.push(p); }
+      }
+      dbx.stale = keep;
+      dbxSave(); bkMarkExternal();
+      return true;
+    } catch (e) {
+      dbxStatus = e.auth ? 'auth' : e.scope !== undefined ? 'scope' : 'err';
+      dbxMsg = dbxErrText(e);
+      return false;
+    } finally { dbxBusy = false; }
+  }
+  function dbxAfterSave() {
+    if (!dbxConnected()) return;
+    clearTimeout(dbxTimer); dbxTimer = setTimeout(() => dbxUpload(), DBX.DELAY);
+  }
+
+  // --- przywracanie ---
+  async function dbxRestore() {
+    let entries;
+    try {
+      const r = await dbxFetch(DBX.API + '/2/files/list_folder', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ path: '', limit: 200 }) });
+      entries = ((await r.json()).entries || []).filter((e) => e['.tag'] === 'file' && /^kopia-.+\.(md|enc\.json)$/.test(e.name))
+        .sort((a, b) => (a.server_modified < b.server_modified ? 1 : -1));
+    } catch (e) { toast(dbxErrText(e), { duration: 8000 }); return; }
+    if (!entries.length) { toast('W Dropbox nie ma jeszcze żadnej kopii.'); return; }
+    const path = await ask({
+      title: 'Przywróć z Dropbox',
+      message: 'Wybierz plik kopii (każde urządzenie ma własny). Potem zdecydujesz, czy dołączyć notatki, czy zastąpić nimi obecne.',
+      actions: [...entries.slice(0, 8).map((e) => ({ value: e.path_lower, label: `${e.name} · ${fmtDate(e.server_modified)} · ${Math.max(1, Math.round(e.size / 1024))} KB` })), { value: '', label: 'Anuluj' }],
+    });
+    if (!path) return;
+    try {
+      let text = await (await dbxFetch(DBX.CONTENT + '/2/files/download', { method: 'POST', headers: { 'Dropbox-API-Arg': dbxArg({ path }) } })).text();
+      const eo = dbxEncObj(text);
+      if (eo) {
+        let out = null, pass = dbx.pass;
+        for (let i = 0; i < 3 && out == null; i++) {
+          if (!pass) { pass = window.prompt('Hasło do tej kopii:'); if (!pass) return; }
+          try { out = await dbxDecrypt(eo, pass); } catch (e) { toast('Nieprawidłowe hasło albo uszkodzona kopia.'); pass = ''; }
+        }
+        if (out == null) return;
+        text = out;
+      }
+      $('#settings').close();
+      importText(text);
+    } catch (e) { toast(dbxErrText(e), { duration: 8000 }); }
+  }
+
+  async function dbxDisconnect() {
+    try { await dbxFetch(DBX.API + '/2/auth/token/revoke', { method: 'POST' }, false); } catch (e) { /* bez znaczenia */ }
+    clearTimeout(dbxTimer); dbxDrop(); dbxStatus = ''; dbxMsg = '';
+  }
+
+  function dbxInit() {
+    dbxHandleRedirect().then((handled) => { if (!handled && dbxConnected()) setTimeout(() => dbxUpload(), 4000); });
+    window.addEventListener('online', () => { if (dbxConnected() && dbxStatus === 'err') dbxUpload(); });
+    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden' && dbxConnected()) { clearTimeout(dbxTimer); dbxUpload(); } });
+  }
+
+  // --- sekcja w Ustawieniach ---
+  function dbxSection() {
+    const box = h('div', { class: 'section' });
+    const fill = () => {
+      const kids = [h('h3', {}, 'Kopia w Dropbox')];
+      if (!dbxConnected()) {
+        kids.push(
+          h('p', { class: 'hint', style: 'margin-top:0' }, 'Aplikacja może sama wysyłać kopię notatek (plik .md) do Twojego Dropboksa, do jej własnego folderu Apps/…. Działa w tle, bez pytania o zgodę przy każdym zapisie, także na telefonie. Nie ma dostępu do reszty Twojego Dropboksa.'),
+          h('button', { class: 'btn primary', type: 'button', style: 'width:100%', onclick: dbxConnect }, 'Połącz z Dropbox'),
+          h('details', { class: 'hint' },
+            h('summary', {}, 'Zaawansowane: własny App key'),
+            h('label', { class: 'field' }, h('span', { class: 'lbl' }, 'App key'),
+              h('input', { type: 'text', value: dbx.clientId, placeholder: DBX.CLIENT_ID, autocomplete: 'off', autocapitalize: 'none', spellcheck: 'false',
+                onchange: (e) => { dbx.clientId = e.target.value.trim(); dbxSave(); } })),
+            h('p', { class: 'hint' }, 'Redirect URI do wpisania w konsoli Dropbox: ' + dbxRedirect() + ' — uprawnienia: files.content.write, files.content.read, files.metadata.read.')));
+      } else {
+        const st = dbxStatus === 'ok' || (!dbxStatus && dbx.last) ? `Ostatnia kopia: ${dbx.last ? fmtDate(new Date(dbx.last).toISOString()) : 'jeszcze nie wysłano'}.`
+          : dbxStatus === 'nopass' ? 'Szyfrowanie jest włączone, ale nie ustawiono hasła — kopia czeka.'
+          : dbxStatus ? 'Problem z kopią: ' + dbxMsg : 'Połączono. Kopia wyśle się po najbliższej zmianie notatek (lub kliknij „Wyślij teraz”).';
+        kids.push(
+          h('p', { class: 'hint', style: 'margin-top:0' }, 'Połączono z Dropbox. ' + st),
+          h('label', { class: 'field' }, h('span', { class: 'lbl' }, 'Nazwa tego urządzenia (nazwa pliku kopii)'),
+            h('input', { type: 'text', value: dbxDev(), maxlength: '30', autocomplete: 'off', autocapitalize: 'none', spellcheck: 'false',
+              onchange: (e) => {
+                const v = dbxSlug(e.target.value);
+                if (v && v !== dbx.dev) { dbx.stale.push(dbxPath(dbx.enc)); dbx.dev = v; dbx.sig = ''; dbxSave(); dbxUpload().then(fill); }
+                fill();
+              } })),
+          h('label', { class: 'hint', style: 'display:flex;align-items:center;gap:.6rem;margin:.2rem 0' },
+            h('input', { type: 'checkbox', checked: dbx.enc ? '' : null, style: 'width:1.3rem;height:1.3rem;accent-color:var(--accent);flex:none',
+              onchange: (e) => {
+                dbx.stale.push(dbxPath(dbx.enc)); dbx.enc = e.target.checked; dbx.sig = ''; dbxSave();
+                if (dbx.enc && !dbx.pass) { dbxStatus = 'nopass'; fill(); } else dbxUpload().then(fill);
+              } }),
+            'Szyfruj kopię hasłem (AES-256, w przeglądarce, zanim trafi do Dropbox)'));
+        if (dbx.enc) kids.push(
+          h('label', { class: 'field' }, h('span', { class: 'lbl' }, 'Hasło do kopii'),
+            h('input', { type: 'password', value: dbx.pass, autocomplete: 'new-password', autocapitalize: 'none', spellcheck: 'false',
+              onchange: (e) => { dbx.pass = e.target.value; dbx.sig = ''; dbxSave(); dbxUpload().then(fill); } })),
+          h('p', { class: 'hint' }, 'Hasło jest zapamiętane tylko na tym urządzeniu. Zapisz je jeszcze gdzie indziej — bez niego nie odczytasz kopii.'));
+        kids.push(
+          h('div', { class: 'two', style: 'margin-top:.5rem' },
+            h('button', { class: 'btn', type: 'button', onclick: async (e) => {
+              e.currentTarget.disabled = true;
+              const ok = await dbxUpload({ force: true });
+              toast(ok ? 'Kopia wysłana do Dropbox' : (dbxMsg || (!state.roots.length ? 'Brak notatek do wysłania.' : 'Nie udało się wysłać kopii.')), { duration: 6000 });
+              fill();
+            } }, icon('upload'), 'Wyślij teraz'),
+            h('button', { class: 'btn', type: 'button', onclick: dbxRestore }, icon('download'), 'Przywróć z Dropbox…')),
+          h('button', { class: 'btn danger', type: 'button', style: 'width:100%;margin-top:.5rem', onclick: async () => {
+            const ans = await ask({ title: 'Rozłączyć Dropbox?', message: 'Aplikacja przestanie wysyłać kopie na to konto. Pliki już zapisane w Dropbox zostają.',
+              actions: [{ value: 'ok', label: 'Rozłącz', kind: 'danger' }, { value: '', label: 'Anuluj' }] });
+            if (ans === 'ok') { await dbxDisconnect(); fill(); }
+          } }, 'Rozłącz Dropbox'),
+          h('p', { class: 'hint' }, 'Kopia (plik w folderze aplikacji w Dropbox) aktualizuje się po zmianach (z opóźnieniem około minuty), przy zamknięciu aplikacji i po powrocie internetu. Każde urządzenie ma własny plik, więc nie nadpisują się nawzajem. Dropbox trzyma wcześniejsze wersje pliku (na darmowym koncie przez 30 dni).'));
+      }
+      box.replaceChildren(...kids);
+    };
+    fill();
+    return box;
   }
 
   /* ================= Operacje na drzewie ================= */
@@ -2162,6 +2415,10 @@ ${nodes.map(note).join('\n')}
     let text;
     try { text = await (file.text ? file.text() : new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = rej; r.readAsText(file); })); }
     catch (e) { toast('Nie udało się odczytać pliku.'); return; }
+    importText(text);
+  }
+
+  async function importText(text) {
     const imported = parseMarkdown(text);
     const n = countNodes(imported);
     if (!n) { toast('W pliku nie znaleziono wpisów (nagłówki # i listy -).', { duration: 6000 }); return; }
@@ -2340,6 +2597,7 @@ ${nodes.map(note).join('\n')}
         h('p', { class: 'hint' }, 'Notatki są zapisane tylko w tej przeglądarce (na tym urządzeniu). Rób eksport od czasu do czasu — wyczyszczenie danych przeglądarki je usuwa (razem z automatycznymi kopiami).')),
 
       bkSection(dlg),
+      dbxSection(),
 
       h('div', { class: 'section' },
         h('h3', {}, 'Studium Biblii (3xZ)'),
