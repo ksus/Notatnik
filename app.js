@@ -142,7 +142,7 @@
     let last = 0, m;
     const re = new RegExp(URL_TOKEN_RE.source, 'g');
     while ((m = re.exec(str))) {
-      if (m.index > last) frag.append(str.slice(last, m.index));
+      if (m.index > last) frag.append(verseFrag(str.slice(last, m.index)));
       const u = urls[Number(m[1])];
       const href = urlHref(u);
       // sam adres (skrócony do domeny) jest zwykłym tekstem wpisu: dotknięcie edytuje, przesuwanie i przeciąganie działają;
@@ -153,7 +153,7 @@
           onclick: (e) => e.stopPropagation(), onpointerdown: (e) => e.stopPropagation(), onkeydown: (e) => e.stopPropagation() }, icon('external', '.95em')));
       last = m.index + m[0].length;
     }
-    if (last < str.length) frag.append(str.slice(last));
+    if (last < str.length) frag.append(verseFrag(str.slice(last)));
     return frag;
   }
 
@@ -1494,6 +1494,70 @@
     const { text: out, missing } = expandVersesSync(text);
     if (missing.length) toast(`Nie znaleziono wersetu: ${missing.join(', ')}`, { duration: 6000 });
     return out;
+  }
+
+  /* ----- kontekst wersetu: dotknięcie namiaru „(J 3,16 UBG)” w notatce otwiera cały rozdział z zaznaczonym fragmentem -----
+     Tekst notatki się nie zmienia; „(… UBG)” jest tylko wyświetlane jako klikalne. Tekst Biblii wyświetlamy bez zmian (CC BY-ND). */
+  const VERSE_LABEL_SRC = '\\(((?:[1-3]\\s?)?\\p{L}+\\.?\\s*\\d+(?:,[\\d.;\\-–]+)?) UBG\\)';
+  function verseFrag(str) {
+    const frag = document.createDocumentFragment();
+    const re = new RegExp(VERSE_LABEL_SRC, 'gu');
+    let last = 0, m;
+    while ((m = re.exec(str))) {
+      if (m.index > last) frag.append(str.slice(last, m.index));
+      const label = m[1], stop = (e) => e.stopPropagation();
+      // dotknięcie reszty tekstu nadal edytuje notatkę i nie przeszkadza przeciąganiu; tylko sam namiar otwiera kontekst
+      frag.append(h('span', { class: 'verse-ref', role: 'button', tabindex: '0', title: 'Pokaż kontekst: ' + label, 'aria-label': 'Pokaż kontekst wersetu ' + label,
+        onclick: (e) => { e.stopPropagation(); e.preventDefault(); openVerseContext(label); },
+        onpointerdown: stop, onkeydown: (e) => { e.stopPropagation(); if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openVerseContext(label); } } }, m[0]));
+      last = m.index + m[0].length;
+    }
+    if (last < str.length) frag.append(str.slice(last));
+    return frag;
+  }
+  // numery wersetów z zapisu „28-30” / „28.30”; null = cały rozdział (bez zaznaczenia)
+  function verseNums(spec, len) {
+    if (!spec) return null;
+    const set = new Set();
+    for (const part of spec.split(/[.;]/)) {
+      const m = part.match(/(\d+)(?:\s*[-–]\s*(\d+))?/); if (!m) continue;
+      const a = +m[1], b = m[2] ? +m[2] : a;
+      for (let i = Math.max(1, a); i <= b && i <= len; i++) set.add(i);
+    }
+    return set;
+  }
+  async function openVerseContext(label) {
+    try { await ensureBible(); }
+    catch (e) { toast('Nie udało się wczytać tekstu Biblii — przy pierwszym użyciu potrzebne jest połączenie z internetem.', { duration: 8000 }); return; }
+    const m = new RegExp(VERSE_RE_SRC.replace(/^@/, '^') + '$', 'u').exec(label.trim());
+    const id = m && bibleBookId(m[1]), book = id && bibleData.books[id], ch = book && book.c[+m[2] - 1];
+    if (!ch) { toast(`Nie znaleziono rozdziału: ${label}`, { duration: 5000 }); return; }
+    showVerseContext(id, +m[2], verseNums(m[3], ch.length), label);
+  }
+  function showVerseContext(id, chapter, hl, label) {
+    let dlg = document.getElementById('verseDlg');
+    if (!dlg) {
+      dlg = h('dialog', { id: 'verseDlg', class: 'sheet', 'aria-label': 'Kontekst wersetu' });
+      dlg.addEventListener('click', (e) => { if (e.target === dlg) dlg.close(); });
+      dlg.addEventListener('close', () => dlg.replaceChildren());
+      document.body.append(dlg);
+    }
+    const book = bibleData.books[id], ch = book.c[chapter - 1];
+    const go = (d) => showVerseContext(id, chapter + d, null, '');
+    const body = h('div', { class: 'vc-body' }, ch.map((t, i) =>
+      h('p', { class: 'vc-v' + (hl && hl.has(i + 1) ? ' hl' : ''), 'data-v': String(i + 1) }, h('sup', {}, String(i + 1)), ' ' + t)));
+    const navBtn = (d, txt, lbl, ok) => h('button', { class: 'icon-btn vc-arrow', type: 'button', 'aria-label': lbl, title: lbl, disabled: ok ? null : '', onclick: () => go(d) }, txt);
+    dlg.replaceChildren(h('div', { class: 'sheet-inner vc' },
+      h('div', { class: 'sheet-head' },
+        h('div', { class: 'vc-title' }, h('h2', {}, `${book.n} ${chapter}`), hl && label ? h('div', { class: 'vc-sub' }, 'Zaznaczono: ' + label) : null),
+        h('div', { class: 'vc-nav' },
+          navBtn(-1, '‹', 'Poprzedni rozdział', chapter > 1), navBtn(1, '›', 'Następny rozdział', chapter < book.c.length),
+          h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Zamknij', title: 'Zamknij', onclick: () => dlg.close() }, icon('x')))),
+      body,
+      h('p', { class: 'vc-foot' }, 'Uwspółcześniona Biblia Gdańska (UBG) © 2018 Fundacja Wrota Nadziei, licencja CC BY-ND 4.0')));
+    if (!dlg.open) dlg.showModal();
+    const first = body.querySelector('.hl');
+    requestAnimationFrame(() => { body.scrollTop = first ? Math.max(0, first.offsetTop - body.clientHeight * 0.25) : 0; });
   }
 
   /* ----- podpowiedzi namiarów (pasek nad polem pisania): @R… → księga → rozdział → werset ----- */
