@@ -86,6 +86,15 @@ Mapa jest rysowana w aplikacji biblioteką [markmap](https://github.com/markmap/
 - Mapa zawiera wszystkie gałęzie, także zwinięte w aplikacji. Tagi i data nie są rysowane.
 - Aktualizacja bibliotek: `lib/README.txt`.
 
+## Udostępnianie do aplikacji (Android) i skróty
+
+Zainstalowana aplikacja (Chrome, Android) pojawia się na liście „Udostępnij” w innych aplikacjach (manifest: `share_target`, GET `./?title=&text=&url=`).
+Udostępniony tekst lub link trafia jako jedna linia (max 500 znaków) do notatki **„Skrzynka”** (tworzona automatycznie, tag `#skrzynka`) albo jako nowa notatka główna.
+Domyślnie najpierw widać podgląd i wybór; w Ustawieniach → *Udostępnianie do aplikacji* można włączyć zapis od razu (z przyciskiem „Cofnij”).
+Treść jest zawsze zwykłym tekstem (nigdy HTML). Po obsłudze adres jest czyszczony, więc odświeżenie nie dubluje wpisu.
+Skróty pod długim przytrzymaniem ikony: *Nowa notatka*, *Skrzynka*, *Szukaj* (`./?action=new|inbox|search`).
+Uwaga: po zmianie manifestu Android może odświeżyć zainstalowaną aplikację z opóźnieniem; jeśli „MindNotes” nie widać w arkuszu udostępniania, odinstaluj i zainstaluj aplikację ponownie. iOS (Safari) nie obsługuje share target.
+
 ## Wersety biblijne (offline)
 
 W notatce wpisz `@` i namiar, np. `@J 3,16`, `@Ps 23,1-3`, `@1 Kor 13,4-7`, `@Rz 8,28.30` albo `@Ps 23` (cały rozdział).

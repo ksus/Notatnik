@@ -4,7 +4,7 @@
   /* ================= Stałe i stan ================= */
   const KEY_NOTES = 'drzewko.notes.v1';
   const KEY_SETTINGS = 'drzewko.settings.v1';
-  const DEFAULT_SETTINGS = { theme: 'system', fontSize: 17, exportStyle: 'dashes', autoNest: true, keepAwake: false, studiesCollapsed: false, notesCollapsed: false, bkSince: 0, lastExternalBackup: 0, lastFileBackup: 0, bkRemindedAt: 0, bkRemindDays: 0 };
+  const DEFAULT_SETTINGS = { theme: 'system', fontSize: 17, exportStyle: 'dashes', autoNest: true, keepAwake: false, studiesCollapsed: false, notesCollapsed: false, bkSince: 0, lastExternalBackup: 0, lastFileBackup: 0, bkRemindedAt: 0, bkRemindDays: 0, shareInstant: false };
   const FS_MIN = 13;
   const FS_MAX = 26;
 
@@ -224,6 +224,7 @@
     state.settings.keepAwake = state.settings.keepAwake === true;
     state.settings.studiesCollapsed = state.settings.studiesCollapsed === true;
     state.settings.notesCollapsed = state.settings.notesCollapsed === true;
+    state.settings.shareInstant = state.settings.shareInstant === true;
   }
 
   function saveNotes() {
@@ -2442,6 +2443,76 @@ ${nodes.map(note).join('\n')}
     }, { backup: true });
   }
 
+  /* ================= Udostępnianie do aplikacji (Web Share Target) i skróty ikony =================
+     Android: „Udostępnij” w innej aplikacji → MindNotes (wymaga zainstalowanej PWA; manifest: share_target, GET ./?title=&text=&url=).
+     Wpis trafia do notatki „Skrzynka” (tworzonej automatycznie) albo jako nowa notatka główna.
+     Skróty ikony (długie przytrzymanie): ?action=new | search | inbox. Treść jest tylko tekstem (nigdy HTML). */
+  const INBOX = 'Skrzynka';
+  const findInbox = () => state.roots.find((n) => !n.archived && !isStudyNode(n) && plain(n.text).trim().toLowerCase() === INBOX.toLowerCase()) || null;
+
+  // title / text / url → jedna linia wpisu (węzły są jednowierszowe, max 500 znaków jak pole dodawania)
+  function sharedEntry(q) {
+    const t = (q.get('title') || '').trim(), x = (q.get('text') || '').trim(), u = (q.get('url') || '').trim();
+    const parts = [];
+    if (t && t !== x && !x.includes(t)) parts.push(t);
+    if (x) parts.push(x);
+    if (u && !parts.some((p) => p.includes(u))) parts.push(u);
+    let s = parts.join(' — ').replace(/\s+/g, ' ').trim();
+    const cut = s.length > 500;
+    if (cut) s = s.slice(0, 499).trimEnd() + '…';
+    return { text: s, cut };
+  }
+
+  async function handleShare(q) {
+    const { text, cut } = sharedEntry(q);
+    if (!text) { toast('Nie udało się odczytać udostępnionej treści.'); return; }
+    state.view = 'main'; state.filter = { open: false, q: '', tag: null, fav: false }; $('#fInput').value = '';
+    let mode = state.settings.shareInstant ? 'inbox' : null;
+    if (!mode) {
+      mode = await ask({
+        title: 'Dodać do notatnika?',
+        message: (text.length > 300 ? text.slice(0, 300) + '…' : text) + (cut ? ' (treść przycięta do 500 znaków)' : ''),
+        actions: [{ value: 'inbox', label: `Dodaj do Skrzynki`, kind: 'primary' }, { value: 'root', label: 'Jako nową notatkę' }, { value: '', label: 'Anuluj' }],
+      });
+      if (!mode) return;
+    }
+    let inbox = null, created = false, node = null;
+    if (mode === 'inbox') {
+      inbox = findInbox();
+      if (!inbox) { inbox = addNode(null, INBOX + ' #skrzynka'); created = true; }
+      node = inbox && addNode(inbox.id, text);
+    } else node = addNode(null, text);
+    if (!node) { toast('Nie udało się dodać wpisu.'); return; }
+    saveNotes(); render(); flash(node.id);
+    if (!inbox) toast('Dodano nową notatkę.', { duration: 6000 });
+    else if (state.settings.shareInstant) toast(`Dodano do Skrzynki.`, { action: 'Cofnij', duration: 8000, onAction: () => {
+      removeNode(node.id);
+      if (created && !inbox.children.length) removeNode(inbox.id);
+      saveNotes(); render(); toast('Cofnięto.');
+    } });
+    else toast(`Dodano do Skrzynki.`, { action: 'Otwórz', duration: 8000, onAction: () => setFocus(inbox.id, 'nav-fwd') });
+  }
+
+  function handleShortcut(action) {
+    if (action === 'new') $('#cInput').focus();
+    else if (action === 'search') { state.view = 'main'; state.filter.open = true; render(); $('#fInput').focus(); }
+    else if (action === 'inbox') {
+      const n = findInbox();
+      if (n) { state.view = 'main'; setFocus(n.id); } else toast('Skrzynka pojawi się po pierwszym udostępnieniu.');
+    }
+  }
+
+  // wywoływane przy starcie: adres z ?title/text/url (udostępnianie) albo ?action= (skrót ikony); adres czyścimy, żeby odświeżenie nie dublowało wpisu
+  async function handleLaunch() {
+    const q = new URLSearchParams(location.search);
+    const shared = ['title', 'text', 'url'].some((k) => q.has(k));
+    const action = q.get('action');
+    if (!shared && !action) return;
+    try { history.replaceState(null, '', location.pathname); } catch (e) { /* ignoruj */ }
+    try { if (shared) await handleShare(q); else handleShortcut(action); }
+    catch (e) { console.warn('Udostępnianie:', e); toast('Nie udało się obsłużyć udostępnionej treści.'); }
+  }
+
   /* ================= Menu główne (⋯) ================= */
   let menuEl = null;
   function closeMenu() {
@@ -2571,6 +2642,14 @@ ${nodes.map(note).join('\n')}
           h('input', { type: 'checkbox', checked: s.autoNest ? '' : null, style: 'width:1.3rem;height:1.3rem;accent-color:var(--accent);flex:none',
             onchange: (e) => { s.autoNest = e.target.checked; saveSettings(); } }),
           'Po dodaniu nowego tematu dodawaj kolejne wpisy pod nim (poziom wyżej: ⇤ / Shift+Tab / ✕)')),
+
+      h('div', { class: 'section' },
+        h('h3', {}, 'Udostępnianie do aplikacji'),
+        h('label', { class: 'hint', style: 'display:flex;align-items:center;gap:.6rem;margin:0' },
+          h('input', { type: 'checkbox', checked: s.shareInstant ? '' : null, style: 'width:1.3rem;height:1.3rem;accent-color:var(--accent);flex:none',
+            onchange: (e) => { s.shareInstant = e.target.checked; saveSettings(); } }),
+          `Zapisuj udostępnione treści od razu do Skrzynki (bez pytania)`),
+        h('p', { class: 'hint' }, `Na Androidzie: w innej aplikacji zaznacz tekst lub wybierz „Udostępnij” i wskaż MindNotes (aplikacja musi być zainstalowana). Wpis trafia do notatki „Skrzynka”, tworzonej automatycznie. Bez tej opcji najpierw zobaczysz podgląd i wybierzesz, gdzie go dodać.`)),
 
       h('div', { class: 'section' },
         h('h3', {}, 'Drzewo'),
@@ -2714,6 +2793,7 @@ ${nodes.map(note).join('\n')}
     try { navigator.storage && navigator.storage.persist && navigator.storage.persist(); } catch (e) { /* ignoruj */ }
 
     render();
+    handleLaunch();
     bkInit();
     registerServiceWorker();
   }
