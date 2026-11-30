@@ -573,3 +573,21 @@ a.ext-link { color: var(--accent); text-decoration: underline; text-underline-of
 @media (max-width: 345px) {
   .pp-pos { display: none; }
 }
+
+/* ===== Klikalne wersety i kontekst ===== */
+.verse-ref { color: var(--accent); text-decoration: underline dotted; text-underline-offset: 3px; cursor: pointer; overflow-wrap: anywhere; border-radius: .25rem; }
+.verse-ref:active { background: var(--accent-soft); }
+.verse-ref:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.pulpit .verse-ref { pointer-events: none; color: var(--ppmuted); text-decoration: none; }
+#verseDlg .sheet-inner { display: flex; flex-direction: column; height: min(82dvh, 44rem); overflow: hidden; }
+#verseDlg .sheet-head { flex: none; gap: .5rem; }
+.vc-title { min-width: 0; }
+.vc-sub { font-size: .8rem; color: var(--muted); overflow-wrap: anywhere; }
+.vc-nav { display: flex; align-items: center; gap: .15rem; flex: none; }
+.vc-arrow { font-size: 1.7rem; line-height: 1; }
+.vc-arrow:disabled { opacity: .3; }
+.vc-body { position: relative; flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; line-height: 1.6; user-select: text; -webkit-user-select: text; }
+.vc-v { margin: 0 0 .45rem; padding: .25rem .5rem; border-radius: .5rem; }
+.vc-v sup { margin-right: .15em; font-size: .7em; font-weight: 700; color: var(--muted); }
+.vc-v.hl { background: var(--accent-soft); box-shadow: inset 3px 0 0 var(--accent); }
+.vc-foot { flex: none; margin: .5rem 0 0; font-size: .72rem; color: var(--muted); }
