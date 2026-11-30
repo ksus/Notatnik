@@ -115,6 +115,8 @@ Nierozpoznany namiar zostaje bez zmian, a aplikacja pokaże komunikat.
 
 **Klikalne wersety i kontekst:** namiar wstawiony do notatki, np. `(J 3,16 UBG)`, jest klikalny (kropkowane podkreślenie). Dotknięcie otwiera okno z **całym rozdziałem** i zaznaczonym fragmentem (przewinięte tak, żeby było widać werset i to, co go poprzedza), z przyciskami ‹ › do poprzedniego/następnego rozdziału. Dotknięcie reszty tekstu notatki nadal ją edytuje; w trybie kazalnicy namiar nie jest klikalny. Tekst notatki się nie zmienia, a tekst Biblii jest wyświetlany bez zmian (CC BY-ND), z podaniem źródła.
 
+**Wybór wersetów z rozdziału (z kontekstem):** gdy w polu nowej notatki wpiszesz księgę (np. `@Rz 8`), w pasku podpowiedzi pojawia się przycisk **Rozdział**. Otwiera on cały rozdział: dotknij pierwszego wersetu, potem ostatniego (zaznaczy się zakres; dotknięcie tego samego wersetu jeszcze raz odznacza, dotknięcie po zakończonym zakresie zaczyna od nowa), a **Wstaw** włoży namiar (np. `@Rz 8,28-30`) w miejsce wpisanego `@…`. Bez zaznaczenia wstawiany jest cały rozdział. Wpisany zakres jest zaznaczony na starcie, ‹ › przechodzą do sąsiednich rozdziałów. Namiar zatwierdzasz jak zwykle (Enter), wtedy zamienia się w tekst wersetów.
+
 - Tekst: **Uwspółcześniona Biblia Gdańska (UBG)**, © 2018 Fundacja Wrota Nadziei, licencja **CC BY-ND 4.0** — tekst wolno rozpowszechniać
   bez zmian słów i interpunkcji, z podaniem praw autorskich i źródła (jest w Ustawieniach). Źródło: <https://ebible.org/details.php?id=polubg>.
 - Plik `lib/ubg.json` (~4 MB, ~1,3 MB po kompresji) jest ładowany dopiero przy pierwszym użyciu i trzymany w osobnym cache service workera

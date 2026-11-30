@@ -1534,7 +1534,8 @@
     if (!ch) { toast(`Nie znaleziono rozdziału: ${label}`, { duration: 5000 }); return; }
     showVerseContext(id, +m[2], verseNums(m[3], ch.length), label);
   }
-  function showVerseContext(id, chapter, hl, label) {
+  // pick = null: tylko podgląd kontekstu; pick = { insert(label) }: tryb wyboru z pola pisania (dotknięcia wersetów zaznaczają zakres)
+  function showVerseContext(id, chapter, hl, label, pick = null) {
     let dlg = document.getElementById('verseDlg');
     if (!dlg) {
       dlg = h('dialog', { id: 'verseDlg', class: 'sheet', 'aria-label': 'Kontekst wersetu' });
@@ -1543,18 +1544,39 @@
       document.body.append(dlg);
     }
     const book = bibleData.books[id], ch = book.c[chapter - 1];
-    const go = (d) => showVerseContext(id, chapter + d, null, '');
-    const body = h('div', { class: 'vc-body' }, ch.map((t, i) =>
-      h('p', { class: 'vc-v' + (hl && hl.has(i + 1) ? ' hl' : ''), 'data-v': String(i + 1) }, h('sup', {}, String(i + 1)), ' ' + t)));
+    const go = (d) => showVerseContext(id, chapter + d, null, '', pick);
+    let sel = null, awaiting = false;                       // sel = [od, do]; awaiting = czekamy na drugi koniec zakresu
+    if (pick && hl && hl.size) { const a = Math.min(...hl); let b = a; while (hl.has(b + 1)) b++; sel = [a, b]; }
+    const refLabel = () => `${book.a} ${chapter}` + (sel ? ',' + sel[0] + (sel[1] > sel[0] ? '-' + sel[1] : '') : '');
+    const rows = ch.map((t, i) => h('p', { class: 'vc-v' + (pick ? ' pickable' : (hl && hl.has(i + 1) ? ' hl' : '')), 'data-v': String(i + 1),
+      onclick: pick ? () => tap(i + 1) : null }, h('sup', {}, String(i + 1)), ' ' + t));
+    const body = h('div', { class: 'vc-body' }, rows);
+    const hintEl = pick ? h('div', { class: 'vc-sub' }) : null;
+    const insBtn = pick ? h('button', { class: 'btn primary', type: 'button', style: 'width:100%', onclick: () => pick.insert(refLabel()) }) : null;
+    function tap(n) {
+      if (!sel || !awaiting) { sel = [n, n]; awaiting = true; }                       // pierwszy werset
+      else if (sel[0] === sel[1] && n === sel[0]) { sel = null; awaiting = false; }   // ten sam jeszcze raz = odznacz
+      else { sel = [Math.min(sel[0], n), Math.max(sel[0], n)]; awaiting = false; }    // drugi koniec zakresu
+      paint();
+    }
+    function paint() {
+      rows.forEach((r, i) => r.classList.toggle('hl', !!sel && i + 1 >= sel[0] && i + 1 <= sel[1]));
+      hintEl.textContent = awaiting ? 'Dotknij ostatniego wersetu zakresu — albo od razu „Wstaw”, żeby wstawić tylko ten jeden.'
+        : sel ? 'Zaznaczono: ' + refLabel() + '. Dotknij innego wersetu, żeby zacząć od nowa.'
+        : 'Dotknij pierwszego wersetu, potem ostatniego. Bez zaznaczenia wstawisz cały rozdział.';
+      insBtn.textContent = sel ? 'Wstaw ' + refLabel() : 'Wstaw cały rozdział (' + refLabel() + ')';
+    }
     const navBtn = (d, txt, lbl, ok) => h('button', { class: 'icon-btn vc-arrow', type: 'button', 'aria-label': lbl, title: lbl, disabled: ok ? null : '', onclick: () => go(d) }, txt);
     dlg.replaceChildren(h('div', { class: 'sheet-inner vc' },
       h('div', { class: 'sheet-head' },
-        h('div', { class: 'vc-title' }, h('h2', {}, `${book.n} ${chapter}`), hl && label ? h('div', { class: 'vc-sub' }, 'Zaznaczono: ' + label) : null),
+        h('div', { class: 'vc-title' }, h('h2', {}, `${book.n} ${chapter}`), pick ? hintEl : (hl && label ? h('div', { class: 'vc-sub' }, 'Zaznaczono: ' + label) : null)),
         h('div', { class: 'vc-nav' },
           navBtn(-1, '‹', 'Poprzedni rozdział', chapter > 1), navBtn(1, '›', 'Następny rozdział', chapter < book.c.length),
           h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Zamknij', title: 'Zamknij', onclick: () => dlg.close() }, icon('x')))),
       body,
+      pick ? h('div', { class: 'vc-pick' }, insBtn) : null,
       h('p', { class: 'vc-foot' }, 'Uwspółcześniona Biblia Gdańska (UBG) © 2018 Fundacja Wrota Nadziei, licencja CC BY-ND 4.0')));
+    if (pick) paint();
     if (!dlg.open) dlg.showModal();
     const first = body.querySelector('.hl');
     requestAnimationFrame(() => { body.scrollTop = first ? Math.max(0, first.offsetTop - body.clientHeight * 0.25) : 0; });
@@ -1590,7 +1612,8 @@
       const id = bibleBookId(m[1]); if (!id) return null;
       const book = D.books[id], typed = m[2], items = [];
       for (let n = 1; n <= book.c.length; n++) if (String(n).startsWith(typed)) items.push({ label: String(n), insert: `${book.a} ${n},` });
-      return items.length ? { items: items.slice(0, 60) } : null;
+      const pc = typed === '' ? 1 : +typed;
+      return items.length ? { items: items.slice(0, 60), pick: book.c[pc - 1] ? { id, chapter: pc, spec: '' } : null } : null;
     }
     m = new RegExp('^' + BOOK_RE + '\\s*(\\d+)\\s*[,:]\\s*([\\d\\-–.;\\s]*)$', 'u').exec(tail);
     if (m) {                                                              // etap 3: werset
@@ -1603,7 +1626,7 @@
       const from = +((base.match(/(\d+)-$/) || [])[1] || 0) + 1;     // po „28-” podpowiadaj od 29
       for (let n = from; n <= ch.length && items.length < 60; n++) if (String(n).startsWith(lastNum)) items.push({ label: String(n), insert: head + base + n });
       const pv = +(lastNum || (spec.match(/(\d+)/) || [])[1] || 0);
-      return { items, preview: pv && ch[pv - 1] ? `${book.a} ${m[2]},${pv} — ${ch[pv - 1]}` : (ch.length + ' wersetów — wybierz numer') };
+      return { items, pick: { id, chapter: +m[2], spec }, preview: pv && ch[pv - 1] ? `${book.a} ${m[2]},${pv} — ${ch[pv - 1]}` : (ch.length + ' wersetów — wybierz numer') };
     }
     return null;
   }
@@ -1618,7 +1641,9 @@
     vSugItems = r.items.map((it) => ({ ...it, at: ctx.at, end: input.selectionStart }));
     const kids = [];
     if (r.preview && vWide()) kids.push(h('div', { class: 'vpreview' }, r.preview));
-    kids.push(h('div', { class: 'vrow' }, vSugItems.map((it) => h('button', { class: 'chip suggest', type: 'button',
+    const pickBtn = r.pick ? h('button', { class: 'chip suggest vpick', type: 'button', title: 'Wybierz wersety z całego rozdziału (z kontekstem)', 'aria-label': 'Wybierz wersety z rozdziału',
+      onmousedown: (e) => e.preventDefault(), onclick: () => vPickOpen(r.pick) }, icon('book', '1em'), ' Rozdział') : null;
+    kids.push(h('div', { class: 'vrow' }, pickBtn, vSugItems.map((it) => h('button', { class: 'chip suggest', type: 'button',
       onmousedown: (e) => e.preventDefault(), onclick: () => vSugApply(it) }, it.label, it.small ? h('small', {}, ' ' + it.small) : null))));
     vSugEl.replaceChildren(...kids);
     vSugEl.hidden = false;
@@ -1630,6 +1655,18 @@
     fitComposer();
     input.focus();
     vSugUpdate();
+  }
+
+  // „Rozdział”: okno z całym rozdziałem; dotknięcia wersetów zaznaczają zakres, „Wstaw” wkłada namiar w miejsce wpisanego @… (Enter zatwierdza jak zwykle)
+  function vPickOpen(p) {
+    const input = $('#cInput'), ctx = vSugContext(input); if (!ctx || !p) return;
+    const at = ctx.at, end = input.selectionStart, book = bibleData.books[p.id];
+    showVerseContext(p.id, p.chapter, verseNums(p.spec, book.c[p.chapter - 1].length), '', {
+      insert(label) {
+        const dlg = document.getElementById('verseDlg'); if (dlg) dlg.close();
+        input.setRangeText('@' + label, at, end, 'end'); fitComposer(); input.focus(); vSugUpdate();
+      },
+    });
   }
 
   // Tab na komputerze przyjmuje pierwszą podpowiedź; zwraca true, gdy obsłużył

@@ -591,3 +591,9 @@ a.ext-link { color: var(--accent); text-decoration: underline; text-underline-of
 .vc-v sup { margin-right: .15em; font-size: .7em; font-weight: 700; color: var(--muted); }
 .vc-v.hl { background: var(--accent-soft); box-shadow: inset 3px 0 0 var(--accent); }
 .vc-foot { flex: none; margin: .5rem 0 0; font-size: .72rem; color: var(--muted); }
+
+/* ===== Wybór wersetów z rozdziału (z pola pisania) ===== */
+.vrow .vpick { color: var(--accent); border-style: solid; font-weight: 600; display: inline-flex; align-items: center; gap: .25rem; }
+.vc-v.pickable { cursor: pointer; }
+.vc-v.pickable:active { background: var(--surface-2); }
+.vc-pick { flex: none; margin-top: .5rem; }
