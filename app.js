@@ -4,7 +4,7 @@
   /* ================= Stałe i stan ================= */
   const KEY_NOTES = 'drzewko.notes.v1';
   const KEY_SETTINGS = 'drzewko.settings.v1';
-  const DEFAULT_SETTINGS = { theme: 'system', fontSize: 17, exportStyle: 'dashes', autoNest: true, keepAwake: false, studiesCollapsed: false, notesCollapsed: false, bkSince: 0, lastExternalBackup: 0, lastFileBackup: 0, bkRemindedAt: 0, bkRemindDays: 0, shareInstant: false };
+  const DEFAULT_SETTINGS = { theme: 'system', fontSize: 17, exportStyle: 'dashes', autoNest: true, keepAwake: false, studiesCollapsed: false, notesCollapsed: false, bkSince: 0, lastExternalBackup: 0, lastFileBackup: 0, bkRemindedAt: 0, bkRemindDays: 0, shareInstant: false, pulpitFs: 24, pulpitTheme: 'dark', pulpitGoal: 0, pulpitWpm: 120 };
   const FS_MIN = 13;
   const FS_MAX = 26;
 
@@ -67,6 +67,12 @@
     outdent: '<path d="M20 4v16M15 12H4M9 7l-5 5 5 5"/>',
     download: '<path d="M12 4v11M7 10l5 5 5-5M5 20h14"/>',
     upload: '<path d="M12 16V5M7 10l5-5 5 5M5 20h14"/>',
+    pulpit: '<path d="M4 4h16v10H4z"/><path d="M12 14v6M8 20h8"/>',
+    play: '<path d="M7 4.5v15l12-7.5z"/>',
+    pause: '<path d="M8 5v14M16 5v14"/>',
+    reset: '<path d="M4 4v6h6"/><path d="M5.6 15a8 8 0 1 0 1.9-8.3L4 10"/>',
+    sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>',
+    moon: '<path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"/>',
     share: '<circle cx="6" cy="12" r="2.5"/><circle cx="18" cy="6" r="2.5"/><circle cx="18" cy="18" r="2.5"/><path d="m8.3 10.8 7.4-3.6M8.3 13.2l7.4 3.6"/>',
   };
   const icon = (name, size = '1.25em', filled = false) =>
@@ -225,6 +231,11 @@
     state.settings.studiesCollapsed = state.settings.studiesCollapsed === true;
     state.settings.notesCollapsed = state.settings.notesCollapsed === true;
     state.settings.shareInstant = state.settings.shareInstant === true;
+    const num = (v, d, lo, hi) => { v = Number(v); return isNaN(v) ? d : Math.min(hi, Math.max(lo, v)); };
+    state.settings.pulpitFs = num(state.settings.pulpitFs, 24, 14, 60);
+    state.settings.pulpitGoal = num(state.settings.pulpitGoal, 0, 0, 240);
+    state.settings.pulpitWpm = num(state.settings.pulpitWpm, 120, 60, 240);
+    if (!['dark', 'light'].includes(state.settings.pulpitTheme)) state.settings.pulpitTheme = 'dark';
   }
 
   function saveNotes() {
@@ -1006,7 +1017,8 @@
     return h('div', { class: 'focus-head' }, nav,
       h('div', { class: 'focus-row' },
         h('button', { class: 'focus-title' + (task && task.done ? ' done' : ''), type: 'button', title: 'Edytuj notatkę', onclick: () => openNodeSheet(n.id) },
-          renderInline(task ? task.rest : n.text))),
+          renderInline(task ? task.rest : n.text)),
+        h('button', { class: 'icon-btn', type: 'button', title: 'Tryb kazalnicy', 'aria-label': 'Tryb kazalnicy', onclick: () => openPulpit(n.id) }, icon('pulpit'))),
       isRoot ? h('div', { class: 'meta focus-meta' },
         ...n.tags.map((t) => h('span', { class: 'chip' }, '#' + t)),
         h('button', { class: 'fav-btn' + (n.fav ? ' on' : ''), type: 'button', 'aria-pressed': String(!!n.fav),
@@ -1705,6 +1717,9 @@
       isArch() ? null : h('div', { class: 'stack', style: 'margin-top:.5rem' },
         h('button', { class: 'btn', type: 'button', onclick: () => { const id = sheetCtx.id; commitSheet(); $('#sheet').close(); const l = locate(id); if (l) enterFromRow(l.node, true); } },
           icon('chev'), 'Wejdź w wątek')),
+      h('div', { class: 'stack', style: 'margin-top:.5rem' },
+        h('button', { class: 'btn', type: 'button', onclick: () => { const id = sheetCtx.id; commitSheet(); $('#sheet').close(); openPulpit(id); } },
+          icon('pulpit'), `Tryb kazalnicy (ok. ${pulpitMinutes(node)} min)`)),
 
       isRoot ? h('div', { class: 'stack', style: 'margin-top:.5rem' },
         h('button', { class: 'btn', type: 'button', onclick: () => archiveFromSheet() },
@@ -2443,6 +2458,202 @@ ${nodes.map(note).join('\n')}
     }, { backup: true });
   }
 
+  /* ================= Tryb kazalnicy =================
+     Pełnoekranowy widok tylko do odczytu: konspekt jednej notatki (albo gałęzi) dużą czcionką, domyślnie ciemny, z blokadą wygaszania ekranu.
+     Punkty (## = podwęzły notatki) mają skoki ▲ ▼ / strzałki ← →; stoper z celem czasu (kolor + wibracja przy 5 min do końca i po przekroczeniu).
+     Wyjście: przytrzymaj ✕ (komputer: Esc, telefon: „wstecz”). Stoper i miejsce przewinięcia pamiętane dla tej notatki. Niczego nie edytuje. */
+  const PULPIT_KEY = 'drzewko.pulpit.v1';
+  const PP_GOALS = [0, 10, 15, 20, 25, 30, 35, 40, 45, 50, 60, 75, 90];
+  const PP_WPM = [90, 100, 110, 120, 130, 140, 150, 160];
+  let pulpit = null, pulpitSkipPop = false;
+
+  const countWords = (n) => (plain(n.text).match(/\S+/g) || []).length + n.children.reduce((s, c) => s + countWords(c), 0);
+  const pulpitMinutes = (n) => Math.max(1, Math.ceil(countWords(n) / state.settings.pulpitWpm));
+  const ppClock = (ms) => { const s = Math.floor(Math.max(0, ms) / 1000), hh = Math.floor(s / 3600); return (hh ? hh + ':' : '') + pad(Math.floor((s % 3600) / 60)) + ':' + pad(s % 60); };
+  function ppLoad(id) {
+    const d = { acc: 0, t0: 0, y: 0 };
+    try {
+      const t = JSON.parse(localStorage.getItem(PULPIT_KEY) || 'null');
+      if (t && t.id === id) {
+        d.acc = Number(t.acc) || 0; d.t0 = Number(t.t0) || 0; d.y = Number(t.y) || 0;
+        if (d.t0 && Date.now() - d.t0 > 12 * 3600e3) { d.acc = 0; d.t0 = 0; }       // porzucony, wciąż „chodzący” stoper
+      }
+    } catch (e) { /* ignoruj */ }
+    return d;
+  }
+  const ppSave = (id, d) => { try { localStorage.setItem(PULPIT_KEY, JSON.stringify({ id, ...d })); } catch (e) { /* ignoruj */ } };
+  const ppBuzz = (p) => { try { if (navigator.vibrate) navigator.vibrate(p); } catch (e) { /* ignoruj */ } };
+
+  function ppLine(n) {
+    const t = taskOf(n.text);
+    return h('span', { class: 'pp-text' + (t && t.done ? ' done' : '') },
+      t ? h('span', { class: 'pp-box' + (t.done ? ' on' : ''), 'aria-hidden': 'true' }) : null,
+      renderInline(t ? t.rest : n.text));
+  }
+  function ppDoc(n) {
+    const doc = h('div', { class: 'pp-doc' }, h('h1', { class: 'pp-title' }, ppLine(n)));
+    const walk = (list, depth) => {
+      for (const c of list) {
+        doc.append(depth === 0
+          ? h('h2', { class: 'pp-point' }, ppLine(c))
+          : h('p', { class: 'pp-line', style: `--d:${Math.min(depth, 6)}` }, ppLine(c)));
+        walk(c.children, depth + 1);
+      }
+    };
+    walk(n.children, 0);
+    if (!n.children.length) doc.append(h('p', { class: 'pp-empty' }, 'Ta notatka nie ma jeszcze podpunktów.'));
+    return doc;
+  }
+
+  function openPulpit(id) {
+    if (pulpit || pulpitSkipPop) return;
+    const l = locate(id); if (!l) return;
+    const node = l.node, s = state.settings, tm = ppLoad(id), f = { w: false, o: false };
+    const doc = ppDoc(node);
+    const scroller = h('div', { class: 'pp-scroll', tabindex: '0' }, doc);
+    const points = [...doc.querySelectorAll('.pp-point')];
+    const refocus = () => { try { scroller.focus({ preventScroll: true }); } catch (e) { /* ignoruj */ } };
+    const act = (fn) => (e) => { fn(e); refocus(); };
+    const ratio = () => (scroller.scrollHeight ? scroller.scrollTop / scroller.scrollHeight : 0);
+    const persist = () => ppSave(id, { acc: tm.acc, t0: tm.t0, y: ratio() });
+    const smooth = !matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const goTo = (top) => scroller.scrollTo({ top: Math.max(0, top), behavior: smooth ? 'smooth' : 'auto' });
+    const nextPoint = () => { const y = scroller.scrollTop, p = points.find((e) => e.offsetTop - 16 > y + 4); goTo(p ? p.offsetTop - 16 : scroller.scrollHeight); };
+    const prevPoint = () => { const y = scroller.scrollTop, a = points.filter((e) => e.offsetTop - 16 < y - 4); goTo(a.length ? a[a.length - 1].offsetTop - 16 : 0); };
+
+    // --- stoper ---
+    const running = () => !!tm.t0;
+    const elapsed = () => tm.acc + (tm.t0 ? Date.now() - tm.t0 : 0);
+    const goalMs = () => s.pulpitGoal * 60000;
+    const syncFlags = () => { const rem = goalMs() ? goalMs() - elapsed() : Infinity; f.w = rem <= 300000; f.o = rem <= 0; };
+    const timeEl = h('span', { class: 'pp-time' }), subEl = h('span', { class: 'pp-sub' });
+    const clockEl = h('div', { class: 'pp-clock', 'aria-live': 'off' }, timeEl, subEl);
+    const playBtn = h('button', { class: 'pp-btn', type: 'button', title: 'Start / pauza stopera (S)', 'aria-label': 'Start lub pauza stopera', onclick: act(() => toggleTimer()) });
+    let shownRunning = null, armedUntil = 0;
+    const resetBtn = h('button', { class: 'pp-btn', type: 'button', title: 'Zeruj stoper (dotknij dwa razy)', 'aria-label': 'Zeruj stoper', onclick: act(() => {
+      if (!tm.acc && !tm.t0) return;
+      if (Date.now() < armedUntil) { tm.acc = 0; tm.t0 = 0; armedUntil = 0; resetBtn.classList.remove('armed'); syncFlags(); persist(); tick(); return; }
+      armedUntil = Date.now() + 2500; resetBtn.classList.add('armed');
+      setTimeout(() => { if (Date.now() >= armedUntil) resetBtn.classList.remove('armed'); }, 2600);
+    }) }, icon('reset', '1.2em'));
+    function toggleTimer() {
+      if (running()) { tm.acc += Date.now() - tm.t0; tm.t0 = 0; } else tm.t0 = Date.now();
+      syncFlags(); persist(); tick();
+    }
+    function tick() {
+      const el = elapsed(), g = goalMs(), run = running();
+      timeEl.textContent = ppClock(el);
+      if (shownRunning !== run) { shownRunning = run; playBtn.replaceChildren(icon(run ? 'pause' : 'play', '1.3em', !run)); }
+      let cls = '';
+      if (g) {
+        const rem = g - el;
+        subEl.textContent = rem >= 0 ? 'zostało ' + ppClock(rem) : 'ponad celem +' + ppClock(-rem);
+        cls = rem < 0 ? ' over' : rem <= 300000 ? ' warn' : '';
+        if (run && !f.w && rem <= 300000 && rem > 0) { f.w = true; ppBuzz(200); }
+        if (run && !f.o && rem <= 0) { f.o = true; ppBuzz([300, 150, 300]); }
+      } else subEl.textContent = !run && el ? 'pauza' : '';
+      clockEl.className = 'pp-clock' + cls;
+    }
+
+    // --- pozycja (punkt x/y) ---
+    const posEl = h('span', { class: 'pp-pos', title: 'Bieżący punkt' });
+    function updatePos() {
+      const y = scroller.scrollTop + scroller.clientHeight * 0.3;
+      let cur = 0; points.forEach((e, i) => { if (e.offsetTop <= y) cur = i + 1; });
+      posEl.textContent = points.length ? `${cur}/${points.length}` : '';
+    }
+    let saveT = 0;
+    scroller.addEventListener('scroll', () => { updatePos(); clearTimeout(saveT); saveT = setTimeout(persist, 600); }, { passive: true });
+
+    // --- ustawienia widoku ---
+    const el = h('div', { class: 'pulpit', role: 'dialog', 'aria-label': 'Tryb kazalnicy', 'data-theme': s.pulpitTheme });
+    const applyFs = () => el.style.setProperty('--pp-fs', s.pulpitFs + 'px');
+    const setFs = (v) => { const r = ratio(); s.pulpitFs = Math.min(60, Math.max(14, v)); saveSettings(); applyFs(); scroller.scrollTop = r * scroller.scrollHeight; };
+    const themeBtn = h('button', { class: 'pp-btn', type: 'button', title: 'Jasny / ciemny', 'aria-label': 'Zmień motyw widoku',
+      onclick: act(() => { s.pulpitTheme = s.pulpitTheme === 'dark' ? 'light' : 'dark'; saveSettings(); el.dataset.theme = s.pulpitTheme; drawTheme(); }) });
+    const drawTheme = () => themeBtn.replaceChildren(icon(s.pulpitTheme === 'dark' ? 'sun' : 'moon', '1.2em'));
+    const estEl = h('p', { class: 'pp-note' });
+    const drawEst = () => { estEl.textContent = `Szacunek: ok. ${pulpitMinutes(node)} min (${countWords(node)} słów, tempo ${s.pulpitWpm}/min).`; };
+    const sel = (values, cur, label, onpick) => h('select', { 'aria-label': label, onchange: act((e) => onpick(Number(e.target.value))) },
+      values.map((v) => h('option', { value: String(v), selected: v === cur }, label === 'Cel czasu' ? (v ? v + ' min' : 'brak') : v + '/min')));
+    const fsBtns = [['A−', 'Mniejsza czcionka', -2], ['A+', 'Większa czcionka', 2]].map(([t, lbl, d]) =>
+      h('button', { class: 'pp-btn pp-txt', type: 'button', 'aria-label': lbl, title: lbl, onclick: act(() => setFs(s.pulpitFs + d)) }, t));
+    const fullBtn = document.documentElement.requestFullscreen ? h('button', { class: 'pp-btn', type: 'button', title: 'Pełny ekran', 'aria-label': 'Pełny ekran',
+      onclick: act(() => { if (document.fullscreenElement) document.exitFullscreen().catch(() => {}); else el.requestFullscreen().catch(() => {}); }) }, icon('fit', '1.2em')) : null;
+    const panel = h('div', { class: 'pp-panel', hidden: true },
+      h('div', { class: 'pp-row' }, ...fsBtns, themeBtn, fullBtn),
+      h('div', { class: 'pp-row' },
+        h('span', {}, 'Cel czasu'), sel(PP_GOALS, s.pulpitGoal, 'Cel czasu', (v) => { s.pulpitGoal = v; saveSettings(); syncFlags(); tick(); }),
+        h('span', {}, 'Tempo'), sel(PP_WPM, s.pulpitWpm, 'Tempo mówienia', (v) => { s.pulpitWpm = v; saveSettings(); drawEst(); })),
+      estEl,
+      h('p', { class: 'pp-note' }, 'Wyjście: przytrzymaj ✕ (komputer: Esc, telefon: „wstecz”). Strzałki ← → lub przyciski ▲ ▼ skaczą między punktami, S = start/pauza stopera.'));
+    const gearBtn = h('button', { class: 'pp-btn', type: 'button', title: 'Ustawienia widoku', 'aria-label': 'Ustawienia widoku', 'aria-expanded': 'false',
+      onclick: act(() => { panel.hidden = !panel.hidden; gearBtn.setAttribute('aria-expanded', String(!panel.hidden)); }) }, icon('settings', '1.2em'));
+
+    // --- wyjście: przytrzymanie ✕ ---
+    let holdT = 0;
+    const holdEnd = () => { clearTimeout(holdT); exitBtn.classList.remove('holding'); };
+    const exitBtn = h('button', { class: 'pp-exit', type: 'button', title: 'Przytrzymaj, aby wyjść (Esc)', 'aria-label': 'Wyjdź z trybu kazalnicy (przytrzymaj)',
+      onpointerdown: (e) => { if (e.button > 0) return; exitBtn.classList.add('holding'); clearTimeout(holdT); holdT = setTimeout(() => closePulpit(), 650); },
+      onpointerup: holdEnd, onpointerleave: holdEnd, onpointercancel: holdEnd, oncontextmenu: (e) => e.preventDefault(),
+      onclick: (e) => { if (e.detail === 0) closePulpit(); } }, icon('x', '1.3em'));
+
+    const navBtn = (name, lbl, fn) => h('button', { class: 'pp-btn', type: 'button', title: lbl, 'aria-label': lbl, onclick: act(fn) }, icon(name, '1.4em'));
+    el.append(
+      h('div', { class: 'pp-bar' }, exitBtn, clockEl, playBtn, resetBtn, h('span', { class: 'pp-spacer' }), posEl, gearBtn),
+      panel, scroller,
+      h('div', { class: 'pp-nav' }, navBtn('up', 'Poprzedni punkt (←)', prevPoint), navBtn('down', 'Następny punkt (→)', nextPoint)));
+    for (const b of el.querySelectorAll('button')) b.addEventListener('mousedown', (e) => e.preventDefault());   // przyciski nie zabierają fokusu przewijaniu
+    applyFs(); drawTheme(); drawEst(); syncFlags();
+
+    // --- klawisze, blokada wygaszania, historia ---
+    const onKey = (e) => {
+      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closePulpit(); return; }
+      if (e.target && e.target.matches && e.target.matches('select, input, textarea')) return;
+      if (e.key === 'ArrowRight') { e.preventDefault(); nextPoint(); }
+      else if (e.key === 'ArrowLeft') { e.preventDefault(); prevPoint(); }
+      else if (e.key === 's' || e.key === 'S') { e.preventDefault(); toggleTimer(); }
+    };
+    window.addEventListener('keydown', onKey, true);
+    let wl = null;
+    const lock = async () => {
+      if (!('wakeLock' in navigator) || wl) return;
+      try { wl = await navigator.wakeLock.request('screen'); wl.addEventListener('release', () => { wl = null; }); } catch (e) { wl = null; }
+    };
+    const onVis = () => { if (document.visibilityState === 'visible') lock(); };
+    document.addEventListener('visibilitychange', onVis);
+    let pushed = false;
+    try { history.pushState({ ...(history.state || { n: 0 }), pp: 1 }, ''); pushed = true; } catch (e) { /* bez historii też działa */ }
+
+    document.body.append(el);
+    const iv = setInterval(tick, 250);
+    tick(); lock();
+    requestAnimationFrame(() => { scroller.scrollTop = tm.y * scroller.scrollHeight; updatePos(); refocus(); });
+    pulpit = { pushed, dispose() {
+      clearInterval(iv); clearTimeout(holdT); clearTimeout(saveT);
+      window.removeEventListener('keydown', onKey, true); document.removeEventListener('visibilitychange', onVis);
+      persist();
+      if (wl) { try { wl.release(); } catch (e) { /* ignoruj */ } wl = null; }
+      if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+      el.remove();
+    } };
+  }
+  function closePulpit(viaPop = false) {
+    if (!pulpit) return;
+    const p = pulpit; pulpit = null;
+    p.dispose();
+    if (!viaPop && p.pushed) {            // zdejmujemy wpis historii dodany przy otwarciu (bez ponownego renderu widoku)
+      pulpitSkipPop = true;
+      setTimeout(() => { pulpitSkipPop = false; }, 700);
+      try { history.back(); } catch (e) { pulpitSkipPop = false; }
+    }
+  }
+  // „wstecz” w telefonie zamyka tryb kazalnicy (a nie poziom wątku pod spodem); musi być zarejestrowane przed obsługą wątków
+  function pulpitPop(e) {
+    if (pulpit) { e.stopImmediatePropagation(); closePulpit(true); }
+    else if (pulpitSkipPop) { e.stopImmediatePropagation(); pulpitSkipPop = false; }
+  }
+
   /* ================= Udostępnianie do aplikacji (Web Share Target) i skróty ikony =================
      Android: „Udostępnij” w innej aplikacji → MindNotes (wymaga zainstalowanej PWA; manifest: share_target, GET ./?title=&text=&url=).
      Wpis trafia do notatki „Skrzynka” (tworzonej automatycznie) albo jako nowa notatka główna.
@@ -2743,6 +2954,7 @@ ${nodes.map(note).join('\n')}
     $('.top h1').addEventListener('click', (e) => { if (e.target.closest('#btnCollapse')) collapseAll(); });
     // widok wątku: „wstecz” w telefonie / przeglądarce wychodzi poziom wyżej; Esc robi to samo na komputerze
     try { history.replaceState({ n: 0 }, ''); } catch (e) { /* ignoruj */ }
+    window.addEventListener('popstate', pulpitPop);
     window.addEventListener('popstate', (e) => {
       const n = (e.state && e.state.n) || 0, f = e.state && e.state.f;
       const valid = f && locate(f) ? f : null;

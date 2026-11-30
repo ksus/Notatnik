@@ -86,6 +86,16 @@ Mapa jest rysowana w aplikacji biblioteką [markmap](https://github.com/markmap/
 - Mapa zawiera wszystkie gałęzie, także zwinięte w aplikacji. Tagi i data nie są rysowane.
 - Aktualizacja bibliotek: `lib/README.txt`.
 
+## Tryb kazalnicy
+
+Przycisk „Tryb kazalnicy (ok. N min)” w oknie notatki oraz ikona w nagłówku widoku wątku. Pełnoekranowy widok tylko do odczytu (niczego nie edytuje):
+- konspekt wybranej notatki lub gałęzi dużą czcionką; podwęzły pierwszego poziomu to **punkty** (nagłówki), głębsze poziomy to wcięte linie; formatowanie (**pogrubienie**, ==zakreślenie==, zadania) zachowane, linki bez ikon do klikania;
+- **ciemny motyw domyślnie** (przełącznik jasny/ciemny w ustawieniach widoku), rozmiar czcionki A−/A+, ekran nie gaśnie (Wake Lock);
+- **stoper** (start/pauza, zerowanie dwoma dotknięciami) z opcjonalnym celem czasu: kolor bursztynowy na 5 min przed końcem, czerwony po przekroczeniu, wibracja na Androidzie; bez autoprzewijania;
+- szacowany czas wygłoszenia z liczby słów (tempo 90–160 słów/min, domyślnie 120);
+- skoki między punktami: przyciski ▲ ▼ albo strzałki ← →; PageUp/PageDown, spacja i strzałki góra/dół przewijają (działa z pilotem do prezentacji); S = start/pauza stopera;
+- **wyjście**: przytrzymaj ✕ (ok. 0,6 s), na komputerze Esc, w telefonie „wstecz”; stoper i miejsce przewinięcia są pamiętane dla tej notatki, więc przypadkowe wyjście niczego nie gubi.
+
 ## Udostępnianie do aplikacji (Android) i skróty
 
 Zainstalowana aplikacja (Chrome, Android) pojawia się na liście „Udostępnij” w innych aplikacjach (manifest: `share_target`, GET `./?title=&text=&url=`).
