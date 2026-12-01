@@ -102,7 +102,7 @@ Przycisk „Tryb kazalnicy (ok. N min)” w oknie notatki oraz ikona w nagłówk
 ## Udostępnianie do aplikacji (Android) i skróty
 
 Zainstalowana aplikacja (Chrome, Android) pojawia się na liście „Udostępnij” w innych aplikacjach (manifest: `share_target`, GET `./?title=&text=&url=`).
-Udostępniony tekst lub link trafia jako jedna linia (max 500 znaków) do notatki **„Skrzynka”** (tworzona automatycznie, tag `#skrzynka`) albo jako nowa notatka główna.
+Udostępniony tekst lub link trafia jako jedna linia (max 500 znaków) do notatki **„📥 Skrzynka”** (tworzona automatycznie, tag `#skrzynka`). Aplikacja rozpoznaje Skrzynkę po tym, że tytuł **zawiera słowo „skrzynka”** (wielkość liter i ikona nie mają znaczenia), więc możesz ją przemianować, np. na „📥 Skrzynka – do przejrzenia”; jeśli takich notatek jest kilka, wybiera tę z tagiem `#skrzynka`, potem o najkrótszym tytule. Gdy żadnej nie ma (np. po przeniesieniu do archiwum), tworzy nową albo jako nowa notatka główna.
 Domyślnie najpierw widać podgląd i wybór; w Ustawieniach → *Dodawanie i udostępnianie* można włączyć zapis od razu (z przyciskiem „Cofnij”).
 Treść jest zawsze zwykłym tekstem (nigdy HTML). Po obsłudze adres jest czyszczony, więc odświeżenie nie dubluje wpisu.
 Skróty pod długim przytrzymaniem ikony: *Nowa notatka*, *Skrzynka*, *Szukaj* (`./?action=new|inbox|search`).

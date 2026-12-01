@@ -1559,7 +1559,6 @@
     const rows = ch.map((t, i) => h('p', { class: 'vc-v' + (pick ? ' pickable' : (hl && hl.has(i + 1) ? ' hl' : '')), 'data-v': String(i + 1),
       onclick: pick ? () => tap(i + 1) : null }, h('sup', {}, String(i + 1)), ' ' + t));
     const body = h('div', { class: 'vc-body' }, rows);
-    const hintEl = pick ? h('div', { class: 'vc-sub' }) : null;
     // akcje pod tekstem: domyślnie jedna („Wstaw” w polu pisania); z menu Biblia — kilka (pick.actions)
     const acts = pick ? (pick.actions || [{ primary: true, text: (l, has) => (has ? 'Wstaw ' + l : 'Wstaw cały rozdział (' + l + ')'), run: (info) => pick.insert(info.label) }]) : [];
     const info = () => ({ label: refLabel(), id, chapter, spec: sel ? (sel[0] === sel[1] ? String(sel[0]) : sel[0] + '-' + sel[1]) : '' });
@@ -1572,15 +1571,12 @@
     }
     function paint() {
       rows.forEach((r, i) => r.classList.toggle('hl', !!sel && i + 1 >= sel[0] && i + 1 <= sel[1]));
-      hintEl.textContent = awaiting ? 'Dotknij ostatniego wersetu zakresu — albo od razu „Wstaw”, żeby wstawić tylko ten jeden.'
-        : sel ? 'Zaznaczono: ' + refLabel() + '. Dotknij innego wersetu, żeby zacząć od nowa.'
-        : 'Dotknij pierwszego wersetu, potem ostatniego. Bez zaznaczenia wstawisz cały rozdział.';
       actBtns.forEach((b, i) => { b.textContent = acts[i].text(refLabel(), !!sel); });
     }
     const navBtn = (d, txt, lbl, ok) => h('button', { class: 'icon-btn vc-arrow', type: 'button', 'aria-label': lbl, title: lbl, disabled: ok ? null : '', onclick: () => go(d) }, txt);
     dlg.replaceChildren(h('div', { class: 'sheet-inner vc' },
       h('div', { class: 'sheet-head' },
-        h('div', { class: 'vc-title' }, h('h2', {}, `${book.n} ${chapter}`), pick ? hintEl : (hl && label ? h('div', { class: 'vc-sub' }, 'Zaznaczono: ' + label) : null)),
+        h('div', { class: 'vc-title' }, h('h2', {}, `${book.n} ${chapter}`), pick ? null : (hl && label ? h('div', { class: 'vc-sub' }, 'Zaznaczono: ' + label) : null)),
         h('div', { class: 'vc-nav' },
           pick && pick.back ? h('button', { class: 'icon-btn vc-arrow', type: 'button', 'aria-label': 'Lista ksiąg', title: 'Lista ksiąg', style: 'font-size:1.2rem', onclick: () => { dlg.close(); pick.back(); } }, '☰') : null,
           navBtn(-1, '‹', 'Poprzedni rozdział', chapter > 1), navBtn(1, '›', 'Następny rozdział', chapter < book.c.length),
@@ -2963,8 +2959,12 @@ ${nodes.map(note).join('\n')}
      Android: „Udostępnij” w innej aplikacji → MindNotes (wymaga zainstalowanej PWA; manifest: share_target, GET ./?title=&text=&url=).
      Wpis trafia do notatki „Skrzynka” (tworzonej automatycznie) albo jako nowa notatka główna.
      Skróty ikony (długie przytrzymanie): ?action=new | search | inbox. Treść jest tylko tekstem (nigdy HTML). */
-  const INBOX = 'Skrzynka';
-  const findInbox = () => state.roots.find((n) => !n.archived && !isStudyNode(n) && plain(n.text).trim().toLowerCase() === INBOX.toLowerCase()) || null;
+  const INBOX = '📥 Skrzynka';   // tytuł tworzonej notatki; wyszukiwanie niżej szuka tylko słowa „skrzynka” w tytule, więc ikona i dopiski nie przeszkadzają
+  // Skrzynka = aktywna notatka główna, której tytuł ZAWIERA „skrzynka” (bez względu na wielkość liter, ikonę i dopiski).
+  // Gdy takich jest kilka, wygrywa ta z tagiem #skrzynka, potem ta o najkrótszym tytule.
+  const findInbox = () => state.roots
+    .filter((n) => !n.archived && !isStudyNode(n) && plain(n.text).toLowerCase().includes('skrzynka'))
+    .sort((a, b) => (b.tags.includes('skrzynka') - a.tags.includes('skrzynka')) || (plain(a.text).length - plain(b.text).length))[0] || null;
 
   // title / text / url → jedna linia wpisu (węzły są jednowierszowe, max 500 znaków jak pole dodawania)
   function sharedEntry(q) {
@@ -3181,7 +3181,7 @@ ${nodes.map(note).join('\n')}
           h('h3', {}, 'Udostępnianie do aplikacji'),
           check('Zapisuj udostępnione treści od razu do Skrzynki (bez pytania)', s.shareInstant,
             (e) => { s.shareInstant = e.target.checked; saveSettings(); }),
-          h('p', { class: 'hint' }, 'Android: w innej aplikacji wybierz „Udostępnij” i wskaż MindNotes (musi być zainstalowana). Wpis trafia do notatki „Skrzynka”. Bez tej opcji najpierw zobaczysz podgląd i wybierzesz, gdzie go dodać.'))),
+          h('p', { class: 'hint' }, 'Android: w innej aplikacji wybierz „Udostępnij” i wskaż MindNotes (musi być zainstalowana). Wpis trafia do notatki „📥 Skrzynka”. Bez tej opcji najpierw zobaczysz podgląd i wybierzesz, gdzie go dodać.'))),
 
       group('export', 'Eksport i import',
         h('div', { class: 'section' },
