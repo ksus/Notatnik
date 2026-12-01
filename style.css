@@ -627,4 +627,9 @@ a.ext-link { color: var(--accent); text-decoration: underline; text-underline-of
 .vrow .vpick { color: var(--accent); border-style: solid; font-weight: 600; display: inline-flex; align-items: center; gap: .25rem; }
 .vc-v.pickable { cursor: pointer; }
 .vc-v.pickable:active { background: var(--surface-2); }
-.vc-pick { flex: none; margin-top: .5rem; }
+.vc-pick { flex: none; margin-top: .5rem; display: flex; flex-direction: column; gap: .4rem; }
+/* Biblia w menu: lista ksiąg i siatka rozdziałów */
+.bb-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(8.4rem, 1fr)); gap: .4rem; }
+.bb-book { justify-content: flex-start; text-align: left; }
+.ch-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(3.4rem, 1fr)); gap: .4rem; }
+.ch-grid .btn { padding: 0; font-variant-numeric: tabular-nums; }

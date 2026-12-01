@@ -4,7 +4,7 @@
   /* ================= Stałe i stan ================= */
   const KEY_NOTES = 'drzewko.notes.v1';
   const KEY_SETTINGS = 'drzewko.settings.v1';
-  const DEFAULT_SETTINGS = { theme: 'system', fontSize: 17, exportStyle: 'dashes', autoNest: true, keepAwake: false, studiesCollapsed: false, notesCollapsed: false, bkSince: 0, lastExternalBackup: 0, lastFileBackup: 0, bkRemindedAt: 0, bkRemindDays: 0, shareInstant: false, pulpitFs: 24, pulpitTheme: 'dark', pulpitGoal: 0, pulpitWpm: 120, pulpitFocus: true };
+  const DEFAULT_SETTINGS = { theme: 'system', fontSize: 17, exportStyle: 'dashes', autoNest: true, keepAwake: false, studiesCollapsed: false, notesCollapsed: false, sermonsCollapsed: false, bkSince: 0, lastExternalBackup: 0, lastFileBackup: 0, bkRemindedAt: 0, bkRemindDays: 0, shareInstant: false, pulpitFs: 24, pulpitTheme: 'dark', pulpitGoal: 0, pulpitWpm: 120, pulpitFocus: true };
   const FS_MIN = 13;
   const FS_MAX = 26;
 
@@ -230,6 +230,7 @@
     state.settings.keepAwake = state.settings.keepAwake === true;
     state.settings.studiesCollapsed = state.settings.studiesCollapsed === true;
     state.settings.notesCollapsed = state.settings.notesCollapsed === true;
+    state.settings.sermonsCollapsed = state.settings.sermonsCollapsed === true;
     state.settings.shareInstant = state.settings.shareInstant === true;
     const num = (v, d, lo, hi) => { v = Number(v); return isNaN(v) ? d : Math.min(hi, Math.max(lo, v)); };
     state.settings.pulpitFs = num(state.settings.pulpitFs, 24, 14, 60);
@@ -708,9 +709,14 @@
   const viewRoots = () => state.roots.filter((n) => !!n.archived === isArch());
   // notatki z tagiem #studium są na ekranie głównym w osobnej grupie (w pliku / eksporcie zostają na swoich miejscach)
   const isStudyNode = (n) => n.tags.includes('studium');
+  const SERMON_TAG = 'kazanie';
+  const isSermonNode = (n) => n.tags.includes(SERMON_TAG);
+  // do której grupy na ekranie głównym należy notatka główna (studium ma pierwszeństwo przed kazaniem)
+  const groupOf = (n) => (isStudyNode(n) ? 'studies' : isSermonNode(n) ? 'sermons' : 'notes');
+  const GROUP_LABEL = { notes: 'Notatki', sermons: 'Kazania', studies: 'Studia Biblii' };
   const groupRoots = (ul) => {
     const g = ul && ul.dataset && ul.dataset.group, v = viewRoots();
-    return g === 'studies' ? v.filter(isStudyNode) : g === 'notes' ? v.filter((n) => !isStudyNode(n)) : v;
+    return g ? v.filter((n) => groupOf(n) === g) : v;
   };
 
   function addNode(parentId, raw) {
@@ -730,7 +736,7 @@
   // indeks sąsiada w danym kierunku (notatki główne: pomijamy te z drugiego widoku — archiwum / aktywne); -1 gdy brak
   function siblingIndex(l, dir) {
     let j = l.index + dir;
-    if (!l.parent) while (j >= 0 && j < l.list.length && (!!l.list[j].archived !== !!l.node.archived || (!isArch() && isStudyNode(l.list[j]) !== isStudyNode(l.node)))) j += dir;
+    if (!l.parent) while (j >= 0 && j < l.list.length && (!!l.list[j].archived !== !!l.node.archived || (!isArch() && groupOf(l.list[j]) !== groupOf(l.node)))) j += dir;
     return j < 0 || j >= l.list.length ? -1 : j;
   }
   function moveNode(id, dir) {
@@ -896,15 +902,17 @@
     updateComposer();
   }
 
-  // Ekran główny: dwie zwijane grupy — „Notatki” i „Studia Biblii” (notatki z tagiem #studium).
-  // Gdy istnieje tylko jedna grupa, nagłówka nie pokazujemy.
+  // Ekran główny: zwijane grupy — „Notatki”, „Kazania” (tag #kazanie) i „Studia Biblii” (tag #studium).
+  // Gdy istnieje tylko jedna niepusta grupa, nagłówka nie pokazujemy.
   function buildGroups(build) {
-    const roots = viewRoots(), notes = roots.filter((n) => !isStudyNode(n)), studies = roots.filter(isStudyNode);
+    const roots = viewRoots();
+    const defs = [['notes', 'notesCollapsed'], ['sermons', 'sermonsCollapsed'], ['studies', 'studiesCollapsed']]
+      .map(([key, flag]) => ({ key, flag, title: GROUP_LABEL[key], items: roots.filter((n) => groupOf(n) === key) }))
+      .filter((g) => g.items.length);
     const wrap = h('div', { class: 'groups' });
-    const both = notes.length > 0 && studies.length > 0;
-    const group = (key, title, items, flag) => {
-      if (!items.length) return;
-      if (!both) { const ul = build(items, 0, false); ul.dataset.group = key; wrap.append(ul); return; }
+    const several = defs.length > 1;
+    for (const { key, flag, title, items } of defs) {
+      if (!several) { const ul = build(items, 0, false); ul.dataset.group = key; wrap.append(ul); continue; }
       const open = !state.settings[flag];
       const head = h('button', { class: 'group-head' + (open ? ' open' : ''), type: 'button', 'aria-expanded': String(open),
         onclick: () => { state.settings[flag] = open; saveSettings(); render(); } },
@@ -912,9 +920,7 @@
       const sec = h('section', { class: 'group' }, head);
       if (open) { const ul = build(items, 0, false); ul.dataset.group = key; sec.append(ul); }
       wrap.append(sec);
-    };
-    group('notes', 'Notatki', notes, 'notesCollapsed');
-    group('studies', 'Studia Biblii', studies, 'studiesCollapsed');
+    }
     return wrap;
   }
 
@@ -1554,7 +1560,10 @@
       onclick: pick ? () => tap(i + 1) : null }, h('sup', {}, String(i + 1)), ' ' + t));
     const body = h('div', { class: 'vc-body' }, rows);
     const hintEl = pick ? h('div', { class: 'vc-sub' }) : null;
-    const insBtn = pick ? h('button', { class: 'btn primary', type: 'button', style: 'width:100%', onclick: () => pick.insert(refLabel()) }) : null;
+    // akcje pod tekstem: domyślnie jedna („Wstaw” w polu pisania); z menu Biblia — kilka (pick.actions)
+    const acts = pick ? (pick.actions || [{ primary: true, text: (l, has) => (has ? 'Wstaw ' + l : 'Wstaw cały rozdział (' + l + ')'), run: (info) => pick.insert(info.label) }]) : [];
+    const info = () => ({ label: refLabel(), id, chapter, spec: sel ? (sel[0] === sel[1] ? String(sel[0]) : sel[0] + '-' + sel[1]) : '' });
+    const actBtns = acts.map((a) => h('button', { class: 'btn' + (a.primary ? ' primary' : ''), type: 'button', style: 'width:100%', onclick: () => a.run(info()) }));
     function tap(n) {
       if (!sel || !awaiting) { sel = [n, n]; awaiting = true; }                       // pierwszy werset
       else if (sel[0] === sel[1] && n === sel[0]) { sel = null; awaiting = false; }   // ten sam jeszcze raz = odznacz
@@ -1566,17 +1575,18 @@
       hintEl.textContent = awaiting ? 'Dotknij ostatniego wersetu zakresu — albo od razu „Wstaw”, żeby wstawić tylko ten jeden.'
         : sel ? 'Zaznaczono: ' + refLabel() + '. Dotknij innego wersetu, żeby zacząć od nowa.'
         : 'Dotknij pierwszego wersetu, potem ostatniego. Bez zaznaczenia wstawisz cały rozdział.';
-      insBtn.textContent = sel ? 'Wstaw ' + refLabel() : 'Wstaw cały rozdział (' + refLabel() + ')';
+      actBtns.forEach((b, i) => { b.textContent = acts[i].text(refLabel(), !!sel); });
     }
     const navBtn = (d, txt, lbl, ok) => h('button', { class: 'icon-btn vc-arrow', type: 'button', 'aria-label': lbl, title: lbl, disabled: ok ? null : '', onclick: () => go(d) }, txt);
     dlg.replaceChildren(h('div', { class: 'sheet-inner vc' },
       h('div', { class: 'sheet-head' },
         h('div', { class: 'vc-title' }, h('h2', {}, `${book.n} ${chapter}`), pick ? hintEl : (hl && label ? h('div', { class: 'vc-sub' }, 'Zaznaczono: ' + label) : null)),
         h('div', { class: 'vc-nav' },
+          pick && pick.back ? h('button', { class: 'icon-btn vc-arrow', type: 'button', 'aria-label': 'Lista ksiąg', title: 'Lista ksiąg', style: 'font-size:1.2rem', onclick: () => { dlg.close(); pick.back(); } }, '☰') : null,
           navBtn(-1, '‹', 'Poprzedni rozdział', chapter > 1), navBtn(1, '›', 'Następny rozdział', chapter < book.c.length),
           h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Zamknij', title: 'Zamknij', onclick: () => dlg.close() }, icon('x')))),
       body,
-      pick ? h('div', { class: 'vc-pick' }, insBtn) : null,
+      pick ? h('div', { class: 'vc-pick' }, ...actBtns) : null,
       h('p', { class: 'vc-foot' }, 'Uwspółcześniona Biblia Gdańska (UBG) © 2018 Fundacja Wrota Nadziei, licencja CC BY-ND 4.0')));
     if (pick) paint();
     if (!dlg.open) dlg.showModal();
@@ -1794,6 +1804,14 @@
       isRoot ? h('button', { class: 'btn fav-toggle' + (node.fav ? ' on' : ''), type: 'button', 'aria-pressed': String(!!node.fav),
         onclick: act((id) => { const l = locate(id); if (l) l.node.fav = !l.node.fav; }) },
         icon('star', '1.2em', !!node.fav), node.fav ? 'W ulubionych' : 'Dodaj do ulubionych') : null,
+
+      isRoot && !isStudyNode(node) ? h('button', { class: 'btn', type: 'button', style: 'width:100%;margin-top:.5rem',
+        onclick: act((id) => {
+          const l = locate(id); if (!l) return;
+          const nt = isSermonNode(l.node) ? l.node.tags.filter((x) => x !== SERMON_TAG) : [...l.node.tags, SERMON_TAG];
+          l.node.tags = nt; sheetCtx.tags = [...nt];
+          state.settings.sermonsCollapsed = false; saveSettings();
+        }) }, icon('pulpit'), isSermonNode(node) ? 'Przenieś z Kazań do Notatek' : 'Przenieś do Kazań') : null,
 
       isRoot ? h('div', { class: 'field' },
         h('span', { class: 'lbl' }, 'Tagi'),
@@ -2356,6 +2374,138 @@ ${nodes.map(note).join('\n')}
     }
   }
 
+  /* ================= Biblia w Menu: przeglądanie, wstawianie do notatki, start studium 3xZ =================
+     Księgi (UBG) → rozdział → zaznaczenie wersetów (dotknij pierwszego i ostatniego) → „Wstaw do notatki…” albo „Rozpocznij studium 3xZ”.
+     Wstawiony fragment to zwykłe podwęzły z tekstem „…” (J 3,16 UBG), identyczne jak po wpisaniu @J 3,16. */
+  const BIBLE_OT = 39;   // pierwsze 39 ksiąg w lib/ubg.json to Stary Testament
+  async function openBible(bookId) {
+    try { await ensureBible(); }
+    catch (e) { toast('Nie udało się wczytać tekstu Biblii — przy pierwszym użyciu potrzebne jest połączenie z internetem.', { duration: 8000 }); return; }
+    let dlg = document.getElementById('bibleDlg');
+    if (!dlg) {
+      dlg = h('dialog', { id: 'bibleDlg', class: 'sheet', 'aria-label': 'Biblia' });
+      dlg.addEventListener('click', (e) => { if (e.target === dlg) dlg.close(); });
+      dlg.addEventListener('close', () => dlg.replaceChildren());
+      document.body.append(dlg);
+    }
+    const D = bibleData;
+    const head = (title, back) => h('div', { class: 'sheet-head' },
+      h('div', { class: 'vc-title' }, h('h2', {}, title)),
+      h('div', { class: 'vc-nav' },
+        back ? h('button', { class: 'btn small', type: 'button', onclick: back }, 'Księgi') : null,
+        h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Zamknij', onclick: () => dlg.close() }, icon('x'))));
+    const foot = h('p', { class: 'vc-foot' }, 'Uwspółcześniona Biblia Gdańska (UBG) © 2018 Fundacja Wrota Nadziei, licencja CC BY-ND 4.0');
+
+    const showBooks = () => {
+      const q = h('input', { type: 'text', placeholder: 'Szukaj księgi… (np. Rz, Jan, Psalm)', autocomplete: 'off', autocapitalize: 'none', enterkeyhint: 'search', 'aria-label': 'Szukaj księgi' });
+      const list = h('div', {});
+      let best = null;   // księga otwierana przez Enter: trafienie dokładne (skrót / alias), potem pierwsza od początku nazwy
+      const fill = () => {
+        const k = bkNorm(q.value);
+        const alias = (id) => [...bibleAliases].filter(([, i]) => i === id).map(([a]) => a);
+        const starts = (id) => !k || bkNorm(D.books[id].n).startsWith(k) || alias(id).some((a) => a.startsWith(k));
+        let ok = D.order.filter(starts);
+        if (k && !ok.length) ok = D.order.filter((id) => bkNorm(D.books[id].n).includes(k));   // awaryjnie: fragment w środku nazwy
+        const exact = k ? ok.find((id) => alias(id).includes(k)) : null;
+        best = exact || ok[0] || null;
+        const sec = (title, ids) => { const v = ids.filter((id) => ok.includes(id)); return v.length ? h('div', { class: 'section' }, h('h3', {}, title),
+          h('div', { class: 'bb-grid' }, v.map((id) => h('button', { class: 'btn bb-book', type: 'button', onclick: () => showChapters(id) }, D.books[id].n)))) : null; };
+        list.replaceChildren(...[sec('Stary Testament', D.order.slice(0, BIBLE_OT)), sec('Nowy Testament', D.order.slice(BIBLE_OT))].filter(Boolean));
+        if (!list.children.length) list.append(h('p', { class: 'hint' }, 'Nie znaleziono takiej księgi.'));
+      };
+      q.addEventListener('input', fill);
+      q.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); if (best) showChapters(best); } });   // Enter otwiera najlepiej pasującą księgę
+      dlg.replaceChildren(h('div', { class: 'sheet-inner' }, head('Biblia'), h('div', { class: 'field' }, q), list, foot));
+      fill();
+    };
+    const showChapters = (id) => {
+      const b = D.books[id];
+      dlg.replaceChildren(h('div', { class: 'sheet-inner' }, head(b.n, showBooks),
+        h('p', { class: 'hint', style: 'margin-top:0' }, 'Wybierz rozdział. W rozdziale dotknij pierwszego i ostatniego wersetu, żeby zaznaczyć fragment.'),
+        h('div', { class: 'ch-grid' }, b.c.map((_, i) => h('button', { class: 'btn', type: 'button',
+          onclick: () => { dlg.close(); showVerseContext(id, i + 1, null, '', biblePick(id)); } }, String(i + 1)))),
+        foot));
+    };
+    if (bookId && D.books[bookId]) showChapters(bookId); else showBooks();
+    if (!dlg.open) dlg.showModal();
+  }
+
+  // akcje pod zaznaczonym fragmentem (okno rozdziału otwarte z menu Biblia)
+  function biblePick(bookId) {
+    return {
+      back: () => openBible(bookId),
+      actions: [
+        { primary: true, text: (l, has) => (has ? `Wstaw ${l} do notatki…` : `Wstaw cały rozdział (${l}) do notatki…`), run: (info) => pickNoteFor(info) },
+        { text: (l, has) => (has ? `Rozpocznij studium 3xZ: ${l}` : `Rozpocznij studium 3xZ: ${l} (cały rozdział)`),
+          run: async (info) => { const v = document.getElementById('verseDlg'); if (v) v.close(); await createStudy(info.label); } },
+      ],
+    };
+  }
+
+  // wybór notatki, do której trafi fragment (jako podwęzły), albo utworzenie nowej
+  function pickNoteFor(info) {
+    const dlg = h('dialog', { class: 'sheet', 'aria-label': 'Wybierz notatkę' });
+    document.body.append(dlg);
+    const q = h('input', { type: 'text', placeholder: 'Szukaj notatki…', autocomplete: 'off', enterkeyhint: 'search', 'aria-label': 'Szukaj notatki' });
+    const list = h('div', { class: 'stack' });
+    const done = (fn) => { dlg.close(); const v = document.getElementById('verseDlg'); if (v && v.open) v.close(); fn(); };
+    const fill = () => {
+      const k = q.value.trim().toLowerCase();
+      const notes = activeRoots().filter((n) => !k || plain(n.text).toLowerCase().includes(k));
+      list.replaceChildren(...[
+        h('button', { class: 'btn primary', type: 'button', onclick: () => done(() => insertVerses(null, info)) }, icon('plus'), 'Nowa notatka z tym fragmentem'),
+        ...notes.slice(0, 60).map((n) => h('button', { class: 'study-row', type: 'button', onclick: () => done(() => insertVerses(n.id, info)) },
+          h('span', { class: 'study-top' }, h('b', {}, plain(n.text)), h('span', { class: 'hint', style: 'margin:0' }, GROUP_LABEL[groupOf(n)])))),
+        notes.length > 60 ? h('p', { class: 'hint' }, `Pokazano 60 z ${notes.length} — zawęź wyszukiwanie.`) : null,
+        !notes.length && k ? h('p', { class: 'hint' }, 'Brak notatek pasujących do wyszukiwania.') : null].filter(Boolean));
+    };
+    q.addEventListener('input', fill);
+    dlg.append(h('div', { class: 'sheet-inner' },
+      h('div', { class: 'sheet-head' }, h('h2', {}, 'Wstaw do notatki'),
+        h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Zamknij', onclick: () => dlg.close() }, icon('x'))),
+      h('p', { class: 'hint', style: 'margin-top:0' }, `${info.label} zostanie dodany jako podwęzeł wybranej notatki (na jej końcu).`),
+      h('div', { class: 'field' }, q), list));
+    dlg.addEventListener('click', (e) => { if (e.target === dlg) dlg.close(); });
+    dlg.addEventListener('close', () => dlg.remove());
+    fill(); dlg.showModal();
+  }
+
+  // noteId = null → nowa notatka główna z tym fragmentem
+  function insertVerses(noteId, info) {
+    const book = bibleData.books[info.id];
+    const r = bibleLookup(book.a, info.chapter, info.spec);
+    if (!r) { toast('Nie udało się pobrać tekstu fragmentu.'); return; }
+    const nodes = splitVerseText(r).map((x) => makeNode(x));
+    let target, created = false;
+    if (noteId) {
+      const l = locate(noteId); if (!l) return;
+      target = l.node; target.children.push(...nodes); target.collapsed = false;
+    } else {
+      target = makeNode(info.label, []); target.children.push(...nodes); state.roots.push(target); created = true;
+      if (isArch()) state.view = 'main';
+    }
+    saveNotes(); render();
+    const title = plain(target.text), short = title.length > 40 ? title.slice(0, 40) + '…' : title;
+    toast(created ? `Utworzono notatkę „${short}”` : `Wstawiono ${info.label} do „${short}”`, { action: 'Cofnij', duration: 8000, onAction: () => {
+      if (created) removeNode(target.id);
+      else { const l = locate(target.id); if (l) l.node.children = l.node.children.filter((c) => !nodes.includes(c)); }
+      saveNotes(); render();
+    } });
+  }
+
+  // Menu → Nowe kazanie: nowa notatka główna z tagiem #kazanie (trafia do sekcji „Kazania”), od razu w oknie edycji tytułu
+  function newSermon() {
+    const node = makeNode('Nowe kazanie', [SERMON_TAG]);
+    state.roots.push(node);
+    state.settings.sermonsCollapsed = false; saveSettings();
+    state.view = 'main'; state.filter.open = false; state.filter.q = ''; state.filter.tag = null; state.filter.fav = false;
+    const fi = $('#fInput'); if (fi) fi.value = '';
+    saveNotes(); render();
+    openNodeSheet(node.id);
+    const tx = $('#sText'); if (tx) { tx.focus(); tx.select(); }
+  }
+
+
   /* ================= Studium Biblii 3xZ (Zobacz – Zrozum – Zastosuj) =================
      Studium to zwykła notatka główna z tagiem #studium i trzema podgałęziami: Zobacz, Zrozum, Zastosuj.
      Nie ma osobnej struktury danych — działa z eksportem .md, wyszukiwaniem i mapą myśli. Postęp liczymy z odpowiedzi i zadań. */
@@ -2903,7 +3053,9 @@ ${nodes.map(note).join('\n')}
     const arch = isArch(), archived = state.roots.length - activeRoots().length;
     const item = (ico, label, fn) => h('button', { type: 'button', role: 'menuitem', onclick: () => { closeMenu(); fn(); } }, icon(ico), h('span', {}, label));
     menuEl = h('div', { class: 'menu', role: 'menu', 'aria-label': 'Menu' },
+      item('book', 'Biblia', () => openBible()),
       item('book', 'Studium Biblii (3xZ)', openStudies),
+      item('pulpit', 'Nowe kazanie', newSermon),
       item('map', 'Podgląd mapy myśli', openMapView),
       item('archive', arch ? 'Wróć do notatek' : 'Archiwum' + (archived ? ` (${archived})` : ''), () => setView(arch ? 'main' : 'archive')),
       h('hr', {}),
@@ -3058,7 +3210,7 @@ ${nodes.map(note).join('\n')}
           h('p', { class: 'hint' }, 'Metoda Zobacz – Zrozum – Zastosuj. Szablon tworzy gałąź z pytaniami i tekstem wersetów (UBG). Skrót: w polu dodawania wpisz /3xz Rz 8,28-30 (lub samo /studia).')),
         h('div', { class: 'section' },
           h('h3', {}, 'Wersety biblijne'),
-          h('p', { class: 'hint', style: 'margin-top:0' }, 'W notatce wpisz @ i kilka liter księgi — nad polem pojawią się podpowiedzi (na komputerze Tab przyjmuje pierwszą). Namiar możesz też wpisać w całości: @J 3,16 · @Ps 23,1-3 · @1 Kor 13,4-7 · @Rz 8,28.30 · @Ps 23 (cały rozdział) — po zatwierdzeniu zamieni się w tekst wersetu. Działa offline.'),
+          h('p', { class: 'hint', style: 'margin-top:0' }, 'W notatce wpisz @ i kilka liter księgi — nad polem pojawią się podpowiedzi (na komputerze Tab przyjmuje pierwszą). Namiar możesz też wpisać w całości: @J 3,16 · @Ps 23,1-3 · @1 Kor 13,4-7 · @Rz 8,28.30 · @Ps 23 (cały rozdział) — po zatwierdzeniu zamieni się w tekst wersetu. Działa offline. Całą Biblię przejrzysz w Menu → Biblia (wybór fragmentu, wstawienie do notatki albo start studium 3xZ).'),
           h('p', { class: 'hint' }, 'Tekst: Uwspółcześniona Biblia Gdańska (UBG), © 2018 Fundacja Wrota Nadziei, licencja CC BY-ND 4.0 (tekst bez zmian). Źródło: ebible.org/details.php?id=polubg'))),
 
       group('app', 'Aplikacja i dane',
