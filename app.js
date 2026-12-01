@@ -4,7 +4,7 @@
   /* ================= Stałe i stan ================= */
   const KEY_NOTES = 'drzewko.notes.v1';
   const KEY_SETTINGS = 'drzewko.settings.v1';
-  const DEFAULT_SETTINGS = { theme: 'system', fontSize: 17, exportStyle: 'dashes', autoNest: true, keepAwake: false, studiesCollapsed: false, notesCollapsed: false, bkSince: 0, lastExternalBackup: 0, lastFileBackup: 0, bkRemindedAt: 0, bkRemindDays: 0, shareInstant: false, pulpitFs: 24, pulpitTheme: 'dark', pulpitGoal: 0, pulpitWpm: 120 };
+  const DEFAULT_SETTINGS = { theme: 'system', fontSize: 17, exportStyle: 'dashes', autoNest: true, keepAwake: false, studiesCollapsed: false, notesCollapsed: false, bkSince: 0, lastExternalBackup: 0, lastFileBackup: 0, bkRemindedAt: 0, bkRemindDays: 0, shareInstant: false, pulpitFs: 24, pulpitTheme: 'dark', pulpitGoal: 0, pulpitWpm: 120, pulpitFocus: true };
   const FS_MIN = 13;
   const FS_MAX = 26;
 
@@ -235,6 +235,7 @@
     state.settings.pulpitFs = num(state.settings.pulpitFs, 24, 14, 60);
     state.settings.pulpitGoal = num(state.settings.pulpitGoal, 0, 0, 240);
     state.settings.pulpitWpm = num(state.settings.pulpitWpm, 120, 60, 240);
+    state.settings.pulpitFocus = state.settings.pulpitFocus !== false;
     if (!['dark', 'light'].includes(state.settings.pulpitTheme)) state.settings.pulpitTheme = 'dark';
   }
 
@@ -2562,7 +2563,7 @@ ${nodes.map(note).join('\n')}
 
   /* ================= Tryb kazalnicy =================
      Pełnoekranowy widok tylko do odczytu: konspekt jednej notatki (albo gałęzi) dużą czcionką, domyślnie ciemny, z blokadą wygaszania ekranu.
-     Punkty (## = podwęzły notatki) mają skoki ▲ ▼ / strzałki ← →; stoper z celem czasu (kolor + wibracja przy 5 min do końca i po przekroczeniu).
+     Bieżące hasło jest podświetlone, a dotknięcie dołu / góry ekranu (lub PageDown / PageUp) przesuwa je o jedno hasło; punkty (## = podwęzły notatki) mają skoki ▲ ▼ / strzałki ← →; stoper z celem czasu (kolor + wibracja przy 5 min do końca i po przekroczeniu).
      Wyjście: przytrzymaj ✕ (komputer: Esc, telefon: „wstecz”). Stoper i miejsce przewinięcia pamiętane dla tej notatki. Niczego nie edytuje. */
   const PULPIT_KEY = 'drzewko.pulpit.v1';
   const PP_GOALS = [0, 10, 15, 20, 25, 30, 35, 40, 45, 50, 60, 75, 90];
@@ -2573,11 +2574,11 @@ ${nodes.map(note).join('\n')}
   const pulpitMinutes = (n) => Math.max(1, Math.ceil(countWords(n) / state.settings.pulpitWpm));
   const ppClock = (ms) => { const s = Math.floor(Math.max(0, ms) / 1000), hh = Math.floor(s / 3600); return (hh ? hh + ':' : '') + pad(Math.floor((s % 3600) / 60)) + ':' + pad(s % 60); };
   function ppLoad(id) {
-    const d = { acc: 0, t0: 0, y: 0 };
+    const d = { acc: 0, t0: 0, y: 0, c: 0 };
     try {
       const t = JSON.parse(localStorage.getItem(PULPIT_KEY) || 'null');
       if (t && t.id === id) {
-        d.acc = Number(t.acc) || 0; d.t0 = Number(t.t0) || 0; d.y = Number(t.y) || 0;
+        d.acc = Number(t.acc) || 0; d.t0 = Number(t.t0) || 0; d.y = Number(t.y) || 0; d.c = Math.max(0, Math.floor(Number(t.c)) || 0);
         if (d.t0 && Date.now() - d.t0 > 12 * 3600e3) { d.acc = 0; d.t0 = 0; }       // porzucony, wciąż „chodzący” stoper
       }
     } catch (e) { /* ignoruj */ }
@@ -2597,8 +2598,8 @@ ${nodes.map(note).join('\n')}
     const walk = (list, depth) => {
       for (const c of list) {
         doc.append(depth === 0
-          ? h('h2', { class: 'pp-point' }, ppLine(c))
-          : h('p', { class: 'pp-line', style: `--d:${Math.min(depth, 6)}` }, ppLine(c)));
+          ? h('h2', { class: 'pp-point pp-item' }, ppLine(c))
+          : h('p', { class: 'pp-line pp-item', style: `--d:${Math.min(depth, 6)}` }, ppLine(c)));
         walk(c.children, depth + 1);
       }
     };
@@ -2614,14 +2615,36 @@ ${nodes.map(note).join('\n')}
     const doc = ppDoc(node);
     const scroller = h('div', { class: 'pp-scroll', tabindex: '0' }, doc);
     const points = [...doc.querySelectorAll('.pp-point')];
+    const items = [...doc.querySelectorAll('.pp-item')];      // każde hasło (punkt i podpunkt) — jednostka kroku w trybie podświetlania
+    let cur = Math.min(Math.max(0, items.length - 1), tm.c || 0);
     const refocus = () => { try { scroller.focus({ preventScroll: true }); } catch (e) { /* ignoruj */ } };
     const act = (fn) => (e) => { fn(e); refocus(); };
     const ratio = () => (scroller.scrollHeight ? scroller.scrollTop / scroller.scrollHeight : 0);
-    const persist = () => ppSave(id, { acc: tm.acc, t0: tm.t0, y: ratio() });
+    const persist = () => ppSave(id, { acc: tm.acc, t0: tm.t0, y: ratio(), c: cur });
     const smooth = !matchMedia('(prefers-reduced-motion: reduce)').matches;
     const goTo = (top) => scroller.scrollTo({ top: Math.max(0, top), behavior: smooth ? 'smooth' : 'auto' });
-    const nextPoint = () => { const y = scroller.scrollTop, p = points.find((e) => e.offsetTop - 16 > y + 4); goTo(p ? p.offsetTop - 16 : scroller.scrollHeight); };
-    const prevPoint = () => { const y = scroller.scrollTop, a = points.filter((e) => e.offsetTop - 16 < y - 4); goTo(a.length ? a[a.length - 1].offsetTop - 16 : 0); };
+    const queueSave = () => { clearTimeout(saveT); saveT = setTimeout(persist, 600); };
+
+    // --- podświetlanie bieżącego hasła i krokowanie dotknięciem ---
+    const focusOn = () => !!s.pulpitFocus && items.length > 0;
+    const paint = () => items.forEach((e, i) => { e.classList.toggle('cur', i === cur); e.classList.toggle('nxt', i === cur + 1); e.classList.toggle('past', i < cur); });
+    const applyFocus = () => { doc.classList.toggle('focus', focusOn()); paint(); };
+    const reveal = (force) => {         // przewija tylko, gdy bieżące hasło wychodzi poza komfortowy pas ekranu
+      const e = items[cur]; if (!e) return;
+      const hh = scroller.clientHeight, top = e.offsetTop - scroller.scrollTop;
+      if (force || top < hh * 0.08 || top + e.offsetHeight > hh * 0.66) goTo(e.offsetTop - hh * 0.25);
+    };
+    const setCur = (i, force) => { cur = Math.min(items.length - 1, Math.max(0, i)); paint(); reveal(force); updatePos(); queueSave(); };
+    const isPoint = (i) => items[i].classList.contains('pp-point');
+    const headOf = (i) => { let k = 0; for (let j = 0; j <= i; j++) if (isPoint(j)) k = j; return k; };   // nagłówek punktu, do którego należy hasło i
+    const nextPoint = () => {
+      if (focusOn()) { const n = items.findIndex((e, i) => i > cur && isPoint(i)); setCur(n < 0 ? items.length - 1 : n, true); return; }
+      const y = scroller.scrollTop, p = points.find((e) => e.offsetTop - 16 > y + 4); goTo(p ? p.offsetTop - 16 : scroller.scrollHeight);
+    };
+    const prevPoint = () => {
+      if (focusOn()) { const k = headOf(cur); setCur(cur > k ? k : headOf(Math.max(0, k - 1)), true); return; }
+      const y = scroller.scrollTop, a = points.filter((e) => e.offsetTop - 16 < y - 4); goTo(a.length ? a[a.length - 1].offsetTop - 16 : 0);
+    };
 
     // --- stoper ---
     const running = () => !!tm.t0;
@@ -2660,12 +2683,20 @@ ${nodes.map(note).join('\n')}
     // --- pozycja (punkt x/y) ---
     const posEl = h('span', { class: 'pp-pos', title: 'Bieżący punkt' });
     function updatePos() {
-      const y = scroller.scrollTop + scroller.clientHeight * 0.3;
-      let cur = 0; points.forEach((e, i) => { if (e.offsetTop <= y) cur = i + 1; });
-      posEl.textContent = points.length ? `${cur}/${points.length}` : '';
+      let n = 0;
+      if (focusOn()) points.forEach((e, i) => { if (items.indexOf(e) <= cur) n = i + 1; });
+      else { const y = scroller.scrollTop + scroller.clientHeight * 0.3; points.forEach((e, i) => { if (e.offsetTop <= y) n = i + 1; }); }
+      posEl.textContent = points.length ? `${n}/${points.length}` : '';
     }
     let saveT = 0;
-    scroller.addEventListener('scroll', () => { updatePos(); clearTimeout(saveT); saveT = setTimeout(persist, 600); }, { passive: true });
+    scroller.addEventListener('scroll', () => { updatePos(); queueSave(); }, { passive: true });
+    // dotknięcie dolnych ~70% ekranu = następne hasło, górnych ~30% = poprzednie (przewijanie palcem działa jak zawsze)
+    scroller.addEventListener('click', (e) => {
+      if (!focusOn()) return;
+      if (!panel.hidden) { panel.hidden = true; gearBtn.setAttribute('aria-expanded', 'false'); return; }   // pierwsze dotknięcie zamyka panel
+      const r = scroller.getBoundingClientRect();
+      setCur(cur + (e.clientY - r.top < r.height * 0.3 ? -1 : 1));
+    });
 
     // --- ustawienia widoku ---
     const el = h('div', { class: 'pulpit', role: 'dialog', 'aria-label': 'Tryb kazalnicy', 'data-theme': s.pulpitTheme });
@@ -2682,13 +2713,18 @@ ${nodes.map(note).join('\n')}
       h('button', { class: 'pp-btn pp-txt', type: 'button', 'aria-label': lbl, title: lbl, onclick: act(() => setFs(s.pulpitFs + d)) }, t));
     const fullBtn = document.documentElement.requestFullscreen ? h('button', { class: 'pp-btn', type: 'button', title: 'Pełny ekran', 'aria-label': 'Pełny ekran',
       onclick: act(() => { if (document.fullscreenElement) document.exitFullscreen().catch(() => {}); else el.requestFullscreen().catch(() => {}); }) }, icon('fit', '1.2em')) : null;
+    const focusChk = h('label', { class: 'pp-check' },
+      h('input', { type: 'checkbox', checked: s.pulpitFocus ? '' : null,
+        onchange: act((e) => { s.pulpitFocus = e.target.checked; saveSettings(); applyFocus(); if (focusOn()) reveal(true); updatePos(); }) }),
+      h('span', {}, 'Podświetlaj bieżące hasło; dotknięcie dołu ekranu = dalej, góry = wstecz'));
     const panel = h('div', { class: 'pp-panel', hidden: true },
       h('div', { class: 'pp-row' }, ...fsBtns, themeBtn, fullBtn),
+      focusChk,
       h('div', { class: 'pp-row' },
         h('span', {}, 'Cel czasu'), sel(PP_GOALS, s.pulpitGoal, 'Cel czasu', (v) => { s.pulpitGoal = v; saveSettings(); syncFlags(); tick(); }),
         h('span', {}, 'Tempo'), sel(PP_WPM, s.pulpitWpm, 'Tempo mówienia', (v) => { s.pulpitWpm = v; saveSettings(); drawEst(); })),
       estEl,
-      h('p', { class: 'pp-note' }, 'Wyjście: przytrzymaj ✕ (komputer: Esc, telefon: „wstecz”). Strzałki ← → lub przyciski ▲ ▼ skaczą między punktami, S = start/pauza stopera.'));
+      h('p', { class: 'pp-note' }, 'Wyjście: przytrzymaj ✕ (komputer: Esc, telefon: „wstecz”). Strzałki ← → lub przyciski ▲ ▼ skaczą między punktami; PageDown / spacja (np. pilot) = następne hasło, PageUp = poprzednie; S = start/pauza stopera.'));
     const gearBtn = h('button', { class: 'pp-btn', type: 'button', title: 'Ustawienia widoku', 'aria-label': 'Ustawienia widoku', 'aria-expanded': 'false',
       onclick: act(() => { panel.hidden = !panel.hidden; gearBtn.setAttribute('aria-expanded', String(!panel.hidden)); }) }, icon('settings', '1.2em'));
 
@@ -2706,13 +2742,15 @@ ${nodes.map(note).join('\n')}
       panel, scroller,
       h('div', { class: 'pp-nav' }, navBtn('up', 'Poprzedni punkt (←)', prevPoint), navBtn('down', 'Następny punkt (→)', nextPoint)));
     for (const b of el.querySelectorAll('button')) b.addEventListener('mousedown', (e) => e.preventDefault());   // przyciski nie zabierają fokusu przewijaniu
-    applyFs(); drawTheme(); drawEst(); syncFlags();
+    applyFs(); drawTheme(); drawEst(); syncFlags(); applyFocus();
 
     // --- klawisze, blokada wygaszania, historia ---
     const onKey = (e) => {
       if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closePulpit(); return; }
       if (e.target && e.target.matches && e.target.matches('select, input, textarea')) return;
-      if (e.key === 'ArrowRight') { e.preventDefault(); nextPoint(); }
+      if (focusOn() && (e.key === 'PageDown' || e.key === ' ')) { e.preventDefault(); setCur(cur + (e.shiftKey ? -1 : 1)); }
+      else if (focusOn() && e.key === 'PageUp') { e.preventDefault(); setCur(cur - 1); }
+      else if (e.key === 'ArrowRight') { e.preventDefault(); nextPoint(); }
       else if (e.key === 'ArrowLeft') { e.preventDefault(); prevPoint(); }
       else if (e.key === 's' || e.key === 'S') { e.preventDefault(); toggleTimer(); }
     };
@@ -2730,7 +2768,11 @@ ${nodes.map(note).join('\n')}
     document.body.append(el);
     const iv = setInterval(tick, 250);
     tick(); lock();
-    requestAnimationFrame(() => { scroller.scrollTop = tm.y * scroller.scrollHeight; updatePos(); refocus(); });
+    requestAnimationFrame(() => {
+      if (focusOn() && items[cur]) scroller.scrollTop = Math.max(0, items[cur].offsetTop - scroller.clientHeight * 0.25);
+      else scroller.scrollTop = tm.y * scroller.scrollHeight;
+      updatePos(); refocus();
+    });
     pulpit = { pushed, dispose() {
       clearInterval(iv); clearTimeout(holdT); clearTimeout(saveT);
       window.removeEventListener('keydown', onKey, true); document.removeEventListener('visibilitychange', onVis);

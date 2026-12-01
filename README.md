@@ -93,7 +93,8 @@ Przycisk „Tryb kazalnicy (ok. N min)” w oknie notatki oraz ikona w nagłówk
 - **ciemny motyw domyślnie** (przełącznik jasny/ciemny w ustawieniach widoku), rozmiar czcionki A−/A+, ekran nie gaśnie (Wake Lock);
 - **stoper** (start/pauza, zerowanie dwoma dotknięciami) z opcjonalnym celem czasu: kolor bursztynowy na 5 min przed końcem, czerwony po przekroczeniu, wibracja na Androidzie; bez autoprzewijania;
 - szacowany czas wygłoszenia z liczby słów (tempo 90–160 słów/min, domyślnie 120);
-- skoki między punktami: przyciski ▲ ▼ albo strzałki ← →; PageUp/PageDown, spacja i strzałki góra/dół przewijają (działa z pilotem do prezentacji); S = start/pauza stopera;
+- **podświetlanie bieżącego hasła** (domyślnie włączone, wyłączysz w panelu ⚙): bieżące hasło jest w pełni widoczne, następne lekko przygaszone, minione najsłabiej. **Dotknięcie dolnych ~70% ekranu przesuwa o jedno hasło dalej, górnych ~30% — wstecz**; ekran sam się przewija tylko wtedy, gdy hasło wychodzi poza środek, a przewijanie palcem działa jak zawsze. Pierwsze dotknięcie przy otwartym panelu ⚙ tylko go zamyka. Miejsce jest pamiętane dla notatki;
+- skoki między punktami: przyciski ▲ ▼ albo strzałki ← → (przy podświetlaniu ustawiają bieżące hasło na początku punktu); PageDown / spacja (Shift+spacja) = następne hasło, PageUp = poprzednie (działa z pilotem do prezentacji); przy wyłączonym podświetlaniu PageUp/PageDown, spacja i strzałki góra/dół przewijają; S = start/pauza stopera;
 - **wyjście**: przytrzymaj ✕ (ok. 0,6 s), na komputerze Esc, w telefonie „wstecz”; stoper i miejsce przewinięcia są pamiętane dla tej notatki, więc przypadkowe wyjście niczego nie gubi.
 
 ## Udostępnianie do aplikacji (Android) i skróty
