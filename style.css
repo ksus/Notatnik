@@ -572,10 +572,8 @@ a.ext-link { color: var(--accent); text-decoration: underline; text-underline-of
 .pp-empty { color: var(--ppmuted); }
 .pp-text.done { opacity: .55; }
 .pp-scroll { -webkit-tap-highlight-color: transparent; }
-/* podświetlanie bieżącego hasła: bieżące w pełni, następne lekko przygaszone, dalsze słabiej, minione najsłabiej */
-.pp-doc.focus .pp-item { opacity: .5; border-radius: .35em; transition: opacity .15s ease, background-color .15s ease; }
-.pp-doc.focus .pp-item.past { opacity: .28; }
-.pp-doc.focus .pp-item.nxt { opacity: .8; }
+/* podświetlanie bieżącego hasła: jedno w pełni widoczne, wszystkie pozostałe jednakowo przygaszone */
+.pp-doc.focus .pp-item { opacity: .4; border-radius: .35em; transition: opacity .15s ease, background-color .15s ease; }
 .pp-doc.focus .pp-item.cur { opacity: 1; background: var(--ppsurf); box-shadow: -.4em 0 0 var(--ppsurf), .4em 0 0 var(--ppsurf); }
 .pp-check { display: flex; align-items: center; gap: .6em; font-size: .9em; }
 .pp-check input { width: 1.3em; height: 1.3em; accent-color: var(--ppaccent); flex: none; }

@@ -2634,7 +2634,7 @@ ${nodes.map(note).join('\n')}
 
     // --- podświetlanie bieżącego hasła i krokowanie dotknięciem ---
     const focusOn = () => !!s.pulpitFocus && items.length > 0;
-    const paint = () => items.forEach((e, i) => { e.classList.toggle('cur', i === cur); e.classList.toggle('nxt', i === cur + 1); e.classList.toggle('past', i < cur); });
+    const paint = () => items.forEach((e, i) => e.classList.toggle('cur', i === cur));
     const applyFocus = () => { doc.classList.toggle('focus', focusOn()); paint(); };
     const reveal = (force) => {         // przewija tylko, gdy bieżące hasło wychodzi poza komfortowy pas ekranu
       const e = items[cur]; if (!e) return;
