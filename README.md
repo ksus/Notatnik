@@ -6,12 +6,12 @@ eksportuje mapę myśli do SVG, PNG i HTML oraz sformatowany widok notatek do HT
 
 ## Instalacja na telefonie
 
-- **Android (Chrome):** menu ⋮ → *Zainstaluj aplikację* (lub przycisk w Ustawieniach aplikacji).
+- **Android (Chrome):** menu ⋮ → *Zainstaluj aplikację* (lub przycisk w Ustawieniach → *Aplikacja i dane*).
 - **iPhone (Safari):** Udostępnij → *Do ekranu początkowego*.
 
 ## Obsługa
 
-- Dolny pasek dodaje wpisy. Pole rośnie razem z tekstem (do 4 wierszy, potem się przewija); **Enter** dodaje wpis. Gdy wybrana jest notatka, nad polem pojawia się wiersz „↳ tytuł” z poziomem (`-`, `--`, `---`…) i przyciskami zmiany poziomu. Po dodaniu nowego tematu (notatki głównej) kolejne wpisy domyślnie trafiają pod niego — wyłączysz to w Ustawieniach → *Dodawanie*.
+- Dolny pasek dodaje wpisy. Pole rośnie razem z tekstem (do 4 wierszy, potem się przewija); **Enter** dodaje wpis. Gdy wybrana jest notatka, nad polem pojawia się wiersz „↳ tytuł” z poziomem (`-`, `--`, `---`…) i przyciskami zmiany poziomu. Po dodaniu nowego tematu (notatki głównej) kolejne wpisy domyślnie trafiają pod niego — wyłączysz to w Ustawieniach → *Dodawanie i udostępnianie*.
 - Przyciski `⇤` / `⇥` nad polem zmieniają poziom nowego wpisu (na komputerze: **Tab** / **Shift+Tab**),
   dzięki czemu mapę myśli wpisuje się bez odrywania się od klawiatury. Okrągły przycisk **＋** przy polu dodaje wpis.
 - Przycisk **＋** przy notatce dodaje do niej podwęzeł (bez wchodzenia w nią).
@@ -29,7 +29,7 @@ eksportuje mapę myśli do SVG, PNG i HTML oraz sformatowany widok notatek do HT
 - Archiwum notatek głównych: przesuń notatkę palcem **w prawo**, aby przenieść ją do archiwum, albo **w lewo**, aby ją usunąć (oba ruchy można cofnąć przyciskiem „Cofnij”). Za krótkie przesunięcie wraca na miejsce. To samo jest w oknie notatki: „Przenieś do archiwum”.
 - Przycisk archiwum (pudełko, z licznikiem) u góry otwiera listę zarchiwizowanych tematów. W archiwum przesunięcie w prawo **przywraca** notatkę, w lewo usuwa ją na stałe (też z „Cofnij”). Archiwum ma własne wyszukiwanie i tagi.
 - Lupa: wyszukiwanie i filtrowanie po tagach.
-- Ustawienia: motyw (jasny / ciemny / systemowy), rozmiar czcionki, format eksportu, eksport i import.
+- Menu (⋯) → Ustawienia: sześć zwijanych grup (otwarcie jednej zamyka pozostałe) — *Wygląd i ekran*, *Dodawanie i udostępnianie*, *Eksport i import*, *Kopie zapasowe*, *Biblia i studia*, *Aplikacja i dane*.
 
 ## Format `.md`
 
@@ -55,7 +55,7 @@ więc mapa ich nie wyświetla:
 - See the sights
 ```
 
-- Całość: Ustawienia → **Eksport .md**. Jedna notatka z gałęziami: dotknij notatki → **Eksport notatki / gałęzi .md**
+- Całość: Ustawienia → Eksport i import → **Eksport .md**. Jedna notatka z gałęziami: dotknij notatki → **Eksport notatki / gałęzi .md**
   (można też wyeksportować dowolne podwęzeł jako osobną mapę).
 - Import rozpoznaje format markmap, zwykłe listy markdown z wcięciami (`-`, `*`, `+`, `1.`) oraz starszy format
   z myślnikami (`-`, `--`, `---`). Brakująca data oznacza „teraz”. Eksport `.md` zawiera także archiwum: notatka zarchiwizowana ma w komentarzu pod nagłówkiem znacznik 📦, więc import ją odtwarza.
@@ -66,7 +66,7 @@ więc mapa ich nie wyświetla:
 Ta sama treść co w pliku `.md`, ale jako gotowa, sformatowana strona: notatka to nagłówek `<h1>` (z datą, ★ / 📦 i tagami),
 podwęzły to `<h2>`, głębsze poziomy to zagnieżdżone listy. Działają **pogrubienie**, *kursywa*, ~~przekreślenie~~, ==zakreślenie== i zadania `[ ]` / `[x]` (rysowane jako pola wyboru).
 
-- Całość: Ustawienia → Kopia zapasowa → **Widok .html** (jak w `.md` — razem z notatkami z archiwum, oznaczonymi 📦).
+- Całość: Ustawienia → Eksport i import → **Widok .html** (jak w `.md` — razem z notatkami z archiwum, oznaczonymi 📦).
 - Jedna notatka lub gałąź: dotknij notatki → **Sformatowany widok .html**.
 - Samodzielny plik bez skryptów i bibliotek, działa bez internetu; jasny/ciemny motyw według ustawień systemu, ładnie się drukuje (Ctrl+P → PDF).
 - To nie jest kopia zapasowa — pliku `.html` nie da się zaimportować (do tego służy `.md`).
@@ -76,7 +76,7 @@ podwęzły to `<h2>`, głębsze poziomy to zagnieżdżone listy. Działają **po
 Mapa jest rysowana w aplikacji biblioteką [markmap](https://github.com/markmap/markmap) (`lib/markmap-view.js` + `lib/d3.min.js`,
 ładowane dopiero przy pierwszym eksporcie, są w cache service workera, więc działa offline).
 
-- Cały notatnik: Ustawienia → **Mapa myśli** → SVG / PNG / HTML (korzeń mapy: „MindNotes”; gdy jest jedna notatka, ona jest korzeniem).
+- Cały notatnik: Ustawienia → Eksport i import → **Mapa myśli** → SVG / PNG / HTML (korzeń mapy: „MindNotes”; gdy jest jedna notatka, ona jest korzeniem).
 - Jedna notatka lub gałąź: dotknij notatki → **Mapa myśli (markmap)**.
 - **SVG** – grafika wektorowa (tekst w `foreignObject`, jak w markmap: otworzy się w przeglądarce; edytory wektorowe mogą go źle wyświetlać).
 - **PNG** – obraz na białym tle, do 2× rozdzielczości (z limitem rozmiaru dla telefonów).
@@ -100,7 +100,7 @@ Przycisk „Tryb kazalnicy (ok. N min)” w oknie notatki oraz ikona w nagłówk
 
 Zainstalowana aplikacja (Chrome, Android) pojawia się na liście „Udostępnij” w innych aplikacjach (manifest: `share_target`, GET `./?title=&text=&url=`).
 Udostępniony tekst lub link trafia jako jedna linia (max 500 znaków) do notatki **„Skrzynka”** (tworzona automatycznie, tag `#skrzynka`) albo jako nowa notatka główna.
-Domyślnie najpierw widać podgląd i wybór; w Ustawieniach → *Udostępnianie do aplikacji* można włączyć zapis od razu (z przyciskiem „Cofnij”).
+Domyślnie najpierw widać podgląd i wybór; w Ustawieniach → *Dodawanie i udostępnianie* można włączyć zapis od razu (z przyciskiem „Cofnij”).
 Treść jest zawsze zwykłym tekstem (nigdy HTML). Po obsłudze adres jest czyszczony, więc odświeżenie nie dubluje wpisu.
 Skróty pod długim przytrzymaniem ikony: *Nowa notatka*, *Skrzynka*, *Szukaj* (`./?action=new|inbox|search`).
 Uwaga: po zmianie manifestu Android może odświeżyć zainstalowaną aplikację z opóźnieniem; jeśli „MindNotes” nie widać w arkuszu udostępniania, odinstaluj i zainstaluj aplikację ponownie. iOS (Safari) nie obsługuje share target.
@@ -118,7 +118,7 @@ Nierozpoznany namiar zostaje bez zmian, a aplikacja pokaże komunikat.
 **Wybór wersetów z rozdziału (z kontekstem):** gdy w polu nowej notatki wpiszesz księgę (np. `@Rz 8`), w pasku podpowiedzi pojawia się przycisk **Rozdział**. Otwiera on cały rozdział: dotknij pierwszego wersetu, potem ostatniego (zaznaczy się zakres; dotknięcie tego samego wersetu jeszcze raz odznacza, dotknięcie po zakończonym zakresie zaczyna od nowa), a **Wstaw** włoży namiar (np. `@Rz 8,28-30`) w miejsce wpisanego `@…`. Bez zaznaczenia wstawiany jest cały rozdział. Wpisany zakres jest zaznaczony na starcie, ‹ › przechodzą do sąsiednich rozdziałów. Namiar zatwierdzasz jak zwykle (Enter), wtedy zamienia się w tekst wersetów.
 
 - Tekst: **Uwspółcześniona Biblia Gdańska (UBG)**, © 2018 Fundacja Wrota Nadziei, licencja **CC BY-ND 4.0** — tekst wolno rozpowszechniać
-  bez zmian słów i interpunkcji, z podaniem praw autorskich i źródła (jest w Ustawieniach). Źródło: <https://ebible.org/details.php?id=polubg>.
+  bez zmian słów i interpunkcji, z podaniem praw autorskich i źródła (jest w Ustawieniach → *Biblia i studia*). Źródło: <https://ebible.org/details.php?id=polubg>.
 - Plik `lib/ubg.json` (~4 MB, ~1,3 MB po kompresji) jest ładowany dopiero przy pierwszym użyciu i trzymany w osobnym cache service workera
   (`bible-ubg-v1`), więc nie pobiera się go przy każdej aktualizacji aplikacji. Po zmianie pliku zmień nazwę `BIBLE_CACHE` w `sw.js`.
 - Plik wygenerowano z `polubg_usfm.zip` (eBible.org): usunięto tylko znaczniki USFM (w tym `\add` oznaczające słowa dodane przez tłumaczy), słowa i interpunkcja bez zmian.
@@ -131,7 +131,7 @@ Aplikacja działa offline dzięki service workerowi (`sw.js`). Po zmianie dowoln
 ## Dane
 
 Notatki są w `localStorage` przeglądarki, na danym urządzeniu i pod danym adresem. Nie synchronizują się między telefonami
-i znikają po wyczyszczeniu danych strony — dlatego aplikacja robi automatyczne kopie lokalne (Ustawienia → *Automatyczne kopie*):
+i znikają po wyczyszczeniu danych strony — dlatego aplikacja robi automatyczne kopie lokalne (Ustawienia → *Kopie zapasowe* → Automatyczne kopie):
 
 1. **Migawki w IndexedDB** — do 3 ostatnich kopii; powstają po zmianach (nie częściej niż co 3 godziny, tylko gdy dane się zmieniły),
    przy starcie, przy zamknięciu karty oraz zawsze tuż przed importem, „Usuń wszystkie notatki” i przywróceniem kopii.
@@ -143,8 +143,8 @@ i znikają po wyczyszczeniu danych strony — dlatego aplikacja robi automatyczn
 3. **Przypomnienie** — jeśli od kilku dni (domyślnie 3 na telefonie, 7 na komputerze; do zmiany w Ustawieniach) nie zrobiono eksportu, udostępnienia ani zapisu pliku, po starcie pojawia się komunikat
    z przyciskiem *Zrób kopię* (na telefonach otwiera menu udostępniania). Najpewniejsza kopia na iOS/Androidzie to `.md` zapisany w chmurze lub wysłany sobie.
 
-4. **Kopia w Dropbox** (Ustawienia → *Kopia w Dropbox*) — działa na telefonie i komputerze, bez pytania o zgodę przy każdym zapisie. Logowanie OAuth 2 z PKCE (w kodzie jest tylko publiczny *App key*), dostęp tylko do folderu aplikacji `Apps/<nazwa>` w Dropbox. Każde urządzenie zapisuje własny plik `kopia-<nazwa>.md` po zmianach (z opóźnieniem ok. minuty), przy zamknięciu aplikacji i po powrocie internetu. Opcjonalnie plik jest szyfrowany hasłem w przeglądarce (PBKDF2 + AES-256-GCM, `kopia-<nazwa>.enc.json`). „Przywróć z Dropbox…” pobiera wybrany plik i importuje go jak zwykły `.md`.
-   Konfiguracja w konsoli Dropbox (dropbox.com/developers): aplikacja *Scoped access → App folder*, uprawnienia `files.content.write`, `files.content.read`, `files.metadata.read`, a w *Redirect URIs* adres aplikacji (np. `https://ksus.github.io/Notatnik/`). Po zmianie uprawnień trzeba połączyć się ponownie. Własny App key (np. w forku) wpiszesz w Ustawieniach → Zaawansowane.
+4. **Kopia w Dropbox** (Ustawienia → *Kopie zapasowe* → Kopia w Dropbox) — działa na telefonie i komputerze, bez pytania o zgodę przy każdym zapisie. Logowanie OAuth 2 z PKCE (w kodzie jest tylko publiczny *App key*), dostęp tylko do folderu aplikacji `Apps/<nazwa>` w Dropbox. Każde urządzenie zapisuje własny plik `kopia-<nazwa>.md` po zmianach (z opóźnieniem ok. minuty), przy zamknięciu aplikacji i po powrocie internetu. Opcjonalnie plik jest szyfrowany hasłem w przeglądarce (PBKDF2 + AES-256-GCM, `kopia-<nazwa>.enc.json`). „Przywróć z Dropbox…” pobiera wybrany plik i importuje go jak zwykły `.md`.
+   Konfiguracja w konsoli Dropbox (dropbox.com/developers): aplikacja *Scoped access → App folder*, uprawnienia `files.content.write`, `files.content.read`, `files.metadata.read`, a w *Redirect URIs* adres aplikacji (np. `https://ksus.github.io/Notatnik/`). Po zmianie uprawnień trzeba połączyć się ponownie. Własny App key (np. w forku) wpiszesz w Ustawieniach → Kopie zapasowe → Kopia w Dropbox → Zaawansowane.
 
 Eksport `.md` nadal warto robić ręcznie od czasu do czasu.
 

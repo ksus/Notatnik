@@ -679,7 +679,8 @@
               actions: [{ value: 'ok', label: 'Rozłącz', kind: 'danger' }, { value: '', label: 'Anuluj' }] });
             if (ans === 'ok') { await dbxDisconnect(); fill(); }
           } }, 'Rozłącz Dropbox'),
-          h('p', { class: 'hint' }, 'Kopia (plik w folderze aplikacji w Dropbox) aktualizuje się po zmianach (z opóźnieniem około minuty), przy zamknięciu aplikacji i po powrocie internetu. Każde urządzenie ma własny plik, więc nie nadpisują się nawzajem. Dropbox trzyma wcześniejsze wersje pliku (na darmowym koncie przez 30 dni).'));
+          h('details', { class: 'more' }, h('summary', {}, 'Jak to działa'),
+            h('p', { class: 'hint' }, 'Kopia (plik w folderze aplikacji w Dropbox) aktualizuje się po zmianach (z opóźnieniem około minuty), przy zamknięciu aplikacji i po powrocie internetu. Każde urządzenie ma własny plik, więc nie nadpisują się nawzajem. Dropbox trzyma wcześniejsze wersje pliku (na darmowym koncie przez 30 dni).')));
       }
       box.replaceChildren(...kids);
     };
@@ -2909,6 +2910,8 @@ ${nodes.map(note).join('\n')}
 
   let deferredInstall = null;
 
+  let settingsGroup = 'look';   // która grupa jest rozwinięta (pamiętane do końca sesji)
+
   function openSettings() {
     const dlg = $('#settings');
     const s = state.settings;
@@ -2921,104 +2924,108 @@ ${nodes.map(note).join('\n')}
       applySettings(); saveSettings();
     };
     const iosHint = /iphone|ipad|ipod/i.test(navigator.userAgent) && !navigator.standalone;
+    const check = (label, on, onchange, disabled) => h('label', { class: 'check' },
+      h('input', { type: 'checkbox', checked: on ? '' : null, disabled: !!disabled, onchange }), h('span', {}, label));
+    const more = (title, ...kids) => h('details', { class: 'more' }, h('summary', {}, title), ...kids);
+
+    // Grupy rozwijane jak harmonijka: otwarcie jednej zamyka pozostałe
+    let wanted = null;
+    const group = (key, title, ...kids) => {
+      const d = h('details', { class: 'grp', open: settingsGroup === key },
+        h('summary', { onclick: () => { wanted = d; } }, h('span', {}, title)),
+        h('div', { class: 'grp-body' }, ...kids));
+      d.addEventListener('toggle', () => {
+        if (d.open) {
+          settingsGroup = key;
+          dlg.querySelectorAll('details.grp').forEach((o) => { if (o !== d) o.open = false; });
+          if (wanted === d) { wanted = null; d.scrollIntoView({ block: 'nearest' }); }
+        } else if (settingsGroup === key) settingsGroup = '';
+      });
+      return d;
+    };
 
     dlg.replaceChildren(h('div', { class: 'sheet-inner' },
       h('div', { class: 'sheet-head' },
         h('h2', {}, 'Ustawienia'),
         h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Zamknij', onclick: () => dlg.close() }, icon('x'))),
 
-      h('div', { class: 'section' },
-        h('h3', {}, 'Motyw'),
-        segmented('theme', [['light', 'Jasny'], ['dark', 'Ciemny'], ['system', 'Systemowy']], s.theme,
-          (v) => { s.theme = v; applySettings(); saveSettings(); })),
+      group('look', 'Wygląd i ekran',
+        h('div', { class: 'section' },
+          h('h3', {}, 'Motyw'),
+          segmented('theme', [['light', 'Jasny'], ['dark', 'Ciemny'], ['system', 'Systemowy']], s.theme,
+            (v) => { s.theme = v; applySettings(); saveSettings(); })),
+        h('div', { class: 'section' },
+          h('h3', { class: 'with-val' }, h('span', {}, 'Rozmiar czcionki'), fsVal),
+          h('div', { class: 'range-row' },
+            h('button', { class: 'btn small', type: 'button', 'aria-label': 'Mniejsza czcionka', onclick: () => setFs(s.fontSize - 1) }, 'A−'),
+            range,
+            h('button', { class: 'btn small', type: 'button', 'aria-label': 'Większa czcionka', onclick: () => setFs(s.fontSize + 1) }, 'A+')),
+          h('div', { class: 'preview' }, renderInline('Przykład: **pogrubienie**, *kursywa*, ~~przekreślenie~~, ==zakreślenie=='))),
+        h('div', { class: 'section' },
+          h('h3', {}, 'Ekran'),
+          check('Nie wygaszaj ekranu podczas używania aplikacji', s.keepAwake,
+            (e) => { s.keepAwake = e.target.checked; saveSettings(); updateWakeLock(); }, !wakeSupported),
+          !wakeSupported ? h('p', { class: 'hint' }, 'Ta przeglądarka nie obsługuje blokowania wygaszania ekranu.') : null)),
 
-      h('div', { class: 'section' },
-        h('h3', { class: 'with-val' }, h('span', {}, 'Rozmiar czcionki'), fsVal),
-        h('div', { class: 'range-row' },
-          h('button', { class: 'btn small', type: 'button', 'aria-label': 'Mniejsza czcionka', onclick: () => setFs(s.fontSize - 1) }, 'A−'),
-          range,
-          h('button', { class: 'btn small', type: 'button', 'aria-label': 'Większa czcionka', onclick: () => setFs(s.fontSize + 1) }, 'A+')),
-        h('div', { class: 'preview' }, renderInline('Przykład: **pogrubienie**, *kursywa*, ~~przekreślenie~~, ==zakreślenie=='))),
+      group('adding', 'Dodawanie i udostępnianie',
+        h('div', { class: 'section' },
+          h('h3', {}, 'Dodawanie wpisów'),
+          check('Po dodaniu nowego tematu dodawaj kolejne wpisy pod nim (poziom wyżej: ⇤ / Shift+Tab / ✕)', s.autoNest,
+            (e) => { s.autoNest = e.target.checked; saveSettings(); })),
+        h('div', { class: 'section' },
+          h('h3', {}, 'Udostępnianie do aplikacji'),
+          check('Zapisuj udostępnione treści od razu do Skrzynki (bez pytania)', s.shareInstant,
+            (e) => { s.shareInstant = e.target.checked; saveSettings(); }),
+          h('p', { class: 'hint' }, 'Android: w innej aplikacji wybierz „Udostępnij” i wskaż MindNotes (musi być zainstalowana). Wpis trafia do notatki „Skrzynka”. Bez tej opcji najpierw zobaczysz podgląd i wybierzesz, gdzie go dodać.'))),
 
-      h('div', { class: 'section' },
-        h('h3', {}, 'Ekran'),
-        h('label', { class: 'hint', style: 'display:flex;align-items:center;gap:.6rem;margin:0' },
-          h('input', { type: 'checkbox', checked: s.keepAwake ? '' : null, disabled: !wakeSupported, style: 'width:1.3rem;height:1.3rem;accent-color:var(--accent);flex:none',
-            onchange: (e) => { s.keepAwake = e.target.checked; saveSettings(); updateWakeLock(); } }),
-          'Nie wygaszaj ekranu podczas używania aplikacji'),
-        !wakeSupported ? h('p', { class: 'hint' }, 'Ta przeglądarka nie obsługuje blokowania wygaszania ekranu.') : null),
+      group('export', 'Eksport i import',
+        h('div', { class: 'section' },
+          h('h3', {}, 'Notatki'),
+          h('div', { class: 'two' },
+            h('button', { class: 'btn', type: 'button', onclick: () => exportMd() }, icon('download'), 'Eksport .md'),
+            h('button', { class: 'btn', type: 'button', onclick: () => $('#fileIn').click() }, icon('upload'), 'Import .md')),
+          h('div', { class: 'two', style: 'margin-top:.5rem' },
+            h('button', { class: 'btn', type: 'button', onclick: () => shareMd() }, icon('share'), 'Udostępnij…'),
+            h('button', { class: 'btn', type: 'button', onclick: () => exportDoc() }, icon('download'), 'Widok .html')),
+          h('p', { class: 'hint' }, 'Plik .md jest kopią zapasową (import przywraca notatki), „Widok .html” to sformatowana strona do czytania lub wydruku — nie da się go zaimportować. Rób eksport .md od czasu do czasu: dane przeglądarki można stracić. Pojedynczą notatkę lub gałąź wyeksportujesz w jej oknie.'),
+          more('Format .md', h('p', { class: 'hint' }, 'Zgodny z markmap.js.org: # notatka, ## podwęzeł, niżej lista; **pogrubienie**, *kursywa*, ~~przekreślenie~~. Import rozpoznaje też starszy format z myślnikami.'))),
+        h('div', { class: 'section' },
+          h('h3', {}, 'Mapa myśli'),
+          mapButtons((f) => exportMap(f)),
+          h('p', { class: 'hint' }, 'Cały notatnik (wszystkie gałęzie, bez archiwum): SVG – grafika wektorowa, PNG – obraz, HTML – interaktywna mapa działająca offline. Podgląd mapy w aplikacji jest w Menu.'))),
 
-      h('div', { class: 'section' },
-        h('h3', {}, 'Dodawanie'),
-        h('label', { class: 'hint', style: 'display:flex;align-items:center;gap:.6rem;margin:0' },
-          h('input', { type: 'checkbox', checked: s.autoNest ? '' : null, style: 'width:1.3rem;height:1.3rem;accent-color:var(--accent);flex:none',
-            onchange: (e) => { s.autoNest = e.target.checked; saveSettings(); } }),
-          'Po dodaniu nowego tematu dodawaj kolejne wpisy pod nim (poziom wyżej: ⇤ / Shift+Tab / ✕)')),
+      group('backup', 'Kopie zapasowe',
+        bkSection(dlg),
+        dbxSection()),
 
-      h('div', { class: 'section' },
-        h('h3', {}, 'Udostępnianie do aplikacji'),
-        h('label', { class: 'hint', style: 'display:flex;align-items:center;gap:.6rem;margin:0' },
-          h('input', { type: 'checkbox', checked: s.shareInstant ? '' : null, style: 'width:1.3rem;height:1.3rem;accent-color:var(--accent);flex:none',
-            onchange: (e) => { s.shareInstant = e.target.checked; saveSettings(); } }),
-          `Zapisuj udostępnione treści od razu do Skrzynki (bez pytania)`),
-        h('p', { class: 'hint' }, `Na Androidzie: w innej aplikacji zaznacz tekst lub wybierz „Udostępnij” i wskaż MindNotes (aplikacja musi być zainstalowana). Wpis trafia do notatki „Skrzynka”, tworzonej automatycznie. Bez tej opcji najpierw zobaczysz podgląd i wybierzesz, gdzie go dodać.`)),
+      group('bible', 'Biblia i studia',
+        h('div', { class: 'section' },
+          h('h3', {}, 'Studium Biblii (3xZ)'),
+          h('button', { class: 'btn primary', type: 'button', style: 'width:100%', onclick: () => { dlg.close(); openStudies(); } }, 'Nowe studium i moje studia…'),
+          h('p', { class: 'hint' }, 'Metoda Zobacz – Zrozum – Zastosuj. Szablon tworzy gałąź z pytaniami i tekstem wersetów (UBG). Skrót: w polu dodawania wpisz /3xz Rz 8,28-30 (lub samo /studia).')),
+        h('div', { class: 'section' },
+          h('h3', {}, 'Wersety biblijne'),
+          h('p', { class: 'hint', style: 'margin-top:0' }, 'W notatce wpisz @ i kilka liter księgi — nad polem pojawią się podpowiedzi (na komputerze Tab przyjmuje pierwszą). Namiar możesz też wpisać w całości: @J 3,16 · @Ps 23,1-3 · @1 Kor 13,4-7 · @Rz 8,28.30 · @Ps 23 (cały rozdział) — po zatwierdzeniu zamieni się w tekst wersetu. Działa offline.'),
+          h('p', { class: 'hint' }, 'Tekst: Uwspółcześniona Biblia Gdańska (UBG), © 2018 Fundacja Wrota Nadziei, licencja CC BY-ND 4.0 (tekst bez zmian). Źródło: ebible.org/details.php?id=polubg'))),
 
-      h('div', { class: 'section' },
-        h('h3', {}, 'Drzewo'),
-        h('div', { class: 'two' },
-          h('button', { class: 'btn', type: 'button', onclick: () => { setCollapsedAll(state.roots, false); saveNotes(); render(); } }, 'Rozwiń wszystko'),
-          h('button', { class: 'btn', type: 'button', onclick: () => { setCollapsedAll(state.roots, true); saveNotes(); render(); } }, 'Zwiń wszystko'))),
-
-      h('div', { class: 'section' },
-        h('h3', {}, 'Mapa myśli'),
-        h('button', { class: 'btn primary', type: 'button', style: 'width:100%;margin-bottom:.5rem', onclick: () => { dlg.close(); openMapView(); } }, icon('map'), 'Podgląd mapy w aplikacji'),
-        mapButtons((f) => exportMap(f)),
-        h('p', { class: 'hint' }, 'Eksport całego notatnika jako mapa markmap: SVG (grafika wektorowa), PNG (obraz) albo HTML (interaktywna mapa z przybliżaniem, działa bez internetu). Pojedynczą notatkę lub gałąź wyeksportujesz w jej oknie. Mapa zawiera wszystkie gałęzie, także zwinięte, ale bez notatek z archiwum.')),
-
-      h('div', { class: 'section' },
-        h('h3', {}, 'Kopia zapasowa'),
-        h('div', { class: 'two' },
-          h('button', { class: 'btn', type: 'button', onclick: () => exportMd() }, icon('download'), 'Eksport .md'),
-          h('button', { class: 'btn', type: 'button', onclick: () => $('#fileIn').click() }, icon('upload'), 'Import .md')),
-        h('div', { class: 'two', style: 'margin-top:.5rem' },
-          h('button', { class: 'btn', type: 'button', onclick: () => shareMd() }, icon('share'), 'Udostępnij…'),
-          h('button', { class: 'btn', type: 'button', onclick: () => exportDoc() }, icon('download'), 'Widok .html')),
-        h('p', { class: 'hint' }, 'Format .md jest zgodny z markmap.js.org (# notatka, ## podwęzeł, niżej lista; **pogrubienie**, *kursywa*, ~~przekreślenie~~). Pojedynczą notatkę z gałęziami wyeksportujesz w jej oknie. Import rozpoznaje też starszy format z myślnikami.'),
-        h('p', { class: 'hint' }, '„Widok .html” to ta sama treść co w .md, ale jako sformatowana strona (nagłówki, listy, pogrubienia, zadania, tagi) — samodzielny plik, który otworzysz w przeglądarce lub wydrukujesz. To nie jest kopia zapasowa (nie da się go zaimportować).'),
-        h('p', { class: 'hint' }, 'Notatki są zapisane tylko w tej przeglądarce (na tym urządzeniu). Rób eksport od czasu do czasu — wyczyszczenie danych przeglądarki je usuwa (razem z automatycznymi kopiami).')),
-
-      bkSection(dlg),
-      dbxSection(),
-
-      h('div', { class: 'section' },
-        h('h3', {}, 'Studium Biblii (3xZ)'),
-        h('button', { class: 'btn primary', type: 'button', style: 'width:100%', onclick: () => { dlg.close(); openStudies(); } }, 'Nowe studium i moje studia…'),
-        h('p', { class: 'hint' }, 'Metoda Zobacz – Zrozum – Zastosuj. Szablon tworzy gałąź z pytaniami i tekstem wersetów (UBG). Skrót: w polu dodawania wpisz /3xz Rz 8,28-30 (lub samo /studia).')),
-
-      h('div', { class: 'section' },
-        h('h3', {}, 'Wersety biblijne'),
-        h('p', { class: 'hint' }, 'Wpisz w notatce @ i kilka liter księgi — nad polem pojawią się podpowiedzi (księga → rozdział → werset; na komputerze Tab przyjmuje pierwszą). Namiar możesz też wpisać w całości, np. @J 3,16 · @Ps 23,1-3 · @1 Kor 13,4-7 · @Rz 8,28.30 · @Ps 23 (cały rozdział) — po zatwierdzeniu zamieni się w tekst wersetu. Działa offline.'),
-        h('p', { class: 'hint' }, 'Tekst: Uwspółcześniona Biblia Gdańska (UBG), © 2018 Fundacja Wrota Nadziei, licencja CC BY-ND 4.0 (tekst bez zmian). Źródło: ebible.org/details.php?id=polubg')),
-
-      (deferredInstall || iosHint) ? h('div', { class: 'section' },
-        h('h3', {}, 'Aplikacja'),
-        deferredInstall
-          ? h('button', { class: 'btn primary', type: 'button', style: 'width:100%', onclick: async () => { deferredInstall.prompt(); await deferredInstall.userChoice; deferredInstall = null; dlg.close(); } }, 'Zainstaluj na ekranie głównym')
-          : h('p', { class: 'hint' }, 'Na iPhonie: Udostępnij → „Do ekranu początkowego”.')) : null,
-
-      h('div', { class: 'section' },
-        h('h3', {}, 'Dane'),
-        h('button', { class: 'btn danger', type: 'button', style: 'width:100%', disabled: !state.roots.length,
-          onclick: async () => {
-            const ans = await ask({ title: 'Usunąć wszystkie notatki?', message: `Zniknie ${countNodes(state.roots)} notatek. Tuż po usunięciu możesz to cofnąć.`,
-              actions: [{ value: 'del', label: 'Usuń wszystko', kind: 'danger' }, { value: '', label: 'Anuluj' }] });
-            if (ans === 'del') { dlg.close(); destructive('Usunięto wszystkie notatki', () => { state.roots = []; state.targetId = null; }, { backup: true }); }
-          } }, icon('trash'), 'Usuń wszystkie notatki'),
-        h('p', { class: 'hint' }, `Liczba notatek: ${countNodes(state.roots)}`)),
-
-      h('div', { class: 'section' },
-        h('h3', {}, 'O aplikacji'),
-        h('p', { class: 'hint' }, 'Autor projektu: ', h('a', { class: 'ext-link', href: 'mailto:krysus@gmail.com' }, 'krysus@gmail.com')))));
+      group('app', 'Aplikacja i dane',
+        (deferredInstall || iosHint) ? h('div', { class: 'section' },
+          h('h3', {}, 'Instalacja'),
+          deferredInstall
+            ? h('button', { class: 'btn primary', type: 'button', style: 'width:100%', onclick: async () => { deferredInstall.prompt(); await deferredInstall.userChoice; deferredInstall = null; dlg.close(); } }, 'Zainstaluj na ekranie głównym')
+            : h('p', { class: 'hint', style: 'margin-top:0' }, 'Na iPhonie: Udostępnij → „Do ekranu początkowego”.')) : null,
+        h('div', { class: 'section' },
+          h('h3', {}, 'Dane'),
+          h('p', { class: 'hint', style: 'margin:0 0 .5rem' }, `Liczba notatek: ${countNodes(state.roots)}`),
+          h('button', { class: 'btn danger', type: 'button', style: 'width:100%', disabled: !state.roots.length,
+            onclick: async () => {
+              const ans = await ask({ title: 'Usunąć wszystkie notatki?', message: `Zniknie ${countNodes(state.roots)} notatek. Tuż po usunięciu możesz to cofnąć.`,
+                actions: [{ value: 'del', label: 'Usuń wszystko', kind: 'danger' }, { value: '', label: 'Anuluj' }] });
+              if (ans === 'del') { dlg.close(); destructive('Usunięto wszystkie notatki', () => { state.roots = []; state.targetId = null; }, { backup: true }); }
+            } }, icon('trash'), 'Usuń wszystkie notatki')),
+        h('div', { class: 'section' },
+          h('h3', {}, 'O aplikacji'),
+          h('p', { class: 'hint' }, 'Autor projektu: ', h('a', { class: 'ext-link', href: 'mailto:krysus@gmail.com' }, 'krysus@gmail.com'))))));
     dlg.showModal();
   }
 
