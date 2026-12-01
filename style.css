@@ -549,6 +549,9 @@ a.ext-link { color: var(--accent); text-decoration: underline; text-underline-of
 .pp-clock.warn .pp-time { color: #f0a020; }
 .pp-clock.over .pp-time { color: #ff6b5e; }
 .pp-spacer { flex: 1 1 0; min-width: 0; }
+.pp-prog { flex: none; position: relative; height: 4px; background: var(--ppline); }
+.pp-prog-fill { position: absolute; inset: 0 auto 0 0; width: 0; background: var(--ppaccent); transition: width .2s ease; }
+.pp-prog i { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: var(--ppbg); opacity: .85; }
 .pp-pos { font-size: .85em; color: var(--ppmuted); font-variant-numeric: tabular-nums; padding: 0 .3em; }
 .pp-panel {
   flex: none; display: flex; flex-direction: column; gap: .55em; padding: .6em .8em;

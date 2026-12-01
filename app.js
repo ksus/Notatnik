@@ -2617,6 +2617,13 @@ ${nodes.map(note).join('\n')}
     const points = [...doc.querySelectorAll('.pp-point')];
     const items = [...doc.querySelectorAll('.pp-item')];      // każde hasło (punkt i podpunkt) — jednostka kroku w trybie podświetlania
     let cur = Math.min(Math.max(0, items.length - 1), tm.c || 0);
+    // postęp: udział słów (nie liczby haseł), więc dłuższe punkty „ważą” więcej; znaczniki na pasku = początki punktów
+    const wts = items.map((e) => Math.max(1, (e.textContent.match(/\S+/g) || []).length));
+    const totalW = wts.reduce((a, b) => a + b, 0) || 1;
+    let accW = 0; const cum = wts.map((w) => (accW += w));
+    const progFill = h('div', { class: 'pp-prog-fill' });
+    const progEl = h('div', { class: 'pp-prog', 'aria-hidden': 'true' }, progFill,
+      ...points.map((p) => { const i = items.indexOf(p); return i > 0 ? h('i', { style: `left:${((cum[i] - wts[i]) / totalW * 100).toFixed(2)}%` }) : null; }));
     const refocus = () => { try { scroller.focus({ preventScroll: true }); } catch (e) { /* ignoruj */ } };
     const act = (fn) => (e) => { fn(e); refocus(); };
     const ratio = () => (scroller.scrollHeight ? scroller.scrollTop / scroller.scrollHeight : 0);
@@ -2681,12 +2688,16 @@ ${nodes.map(note).join('\n')}
     }
 
     // --- pozycja (punkt x/y) ---
-    const posEl = h('span', { class: 'pp-pos', title: 'Bieżący punkt' });
+    const posEl = h('span', { class: 'pp-pos', title: 'Bieżący punkt i postęp' });
     function updatePos() {
       let n = 0;
       if (focusOn()) points.forEach((e, i) => { if (items.indexOf(e) <= cur) n = i + 1; });
       else { const y = scroller.scrollTop + scroller.clientHeight * 0.3; points.forEach((e, i) => { if (e.offsetTop <= y) n = i + 1; }); }
-      posEl.textContent = points.length ? `${n}/${points.length}` : '';
+      let pct = 0;
+      if (focusOn()) pct = cum[cur] / totalW;
+      else { const m = scroller.scrollHeight - scroller.clientHeight; pct = m > 0 ? Math.min(1, scroller.scrollTop / m) : 0; }
+      progFill.style.width = (pct * 100).toFixed(1) + '%';
+      posEl.replaceChildren(points.length ? `${n}/${points.length}` : '', h('span', { class: 'pp-pct' }, (points.length ? ' · ' : '') + Math.round(pct * 100) + '%'));
     }
     let saveT = 0;
     scroller.addEventListener('scroll', () => { updatePos(); queueSave(); }, { passive: true });
@@ -2739,7 +2750,7 @@ ${nodes.map(note).join('\n')}
     const navBtn = (name, lbl, fn) => h('button', { class: 'pp-btn', type: 'button', title: lbl, 'aria-label': lbl, onclick: act(fn) }, icon(name, '1.4em'));
     el.append(
       h('div', { class: 'pp-bar' }, exitBtn, clockEl, playBtn, resetBtn, h('span', { class: 'pp-spacer' }), posEl, gearBtn),
-      panel, scroller,
+      progEl, panel, scroller,
       h('div', { class: 'pp-nav' }, navBtn('up', 'Poprzedni punkt (←)', prevPoint), navBtn('down', 'Następny punkt (→)', nextPoint)));
     for (const b of el.querySelectorAll('button')) b.addEventListener('mousedown', (e) => e.preventDefault());   // przyciski nie zabierają fokusu przewijaniu
     applyFs(); drawTheme(); drawEst(); syncFlags(); applyFocus();
