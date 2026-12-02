@@ -2855,7 +2855,7 @@ ${nodes.map(note).join('\n')}
   }
 
   /* ================= Import ze schowka =================
-     Wklejony tekst .md (nagłówki #, listy -, wcięcia) trafia na koniec jako nowe notatki — bez pytania o zastąpienie; „Cofnij” przywraca stan.
+     Wklejony tekst .md (nagłówki #, listy -, wcięcia) pokazuje się w oknie podglądu do poprawy; po „Importuj” trafia na koniec jako nowe notatki — bez pytania o zastąpienie; „Cofnij” przywraca stan.
      Lista bez nagłówka # daje osobną notatkę z każdego elementu najwyższego poziomu (żeby była jedna, zacznij od linii „# Tytuł”). */
   function importPasted(text) {
     const imported = parseMarkdown(text), n = countNodes(imported);
@@ -2869,13 +2869,16 @@ ${nodes.map(note).join('\n')}
     return true;
   }
 
+  async function readClipboardText() {
+    try { return (await navigator.clipboard.readText()) || ''; } catch (e) { return ''; }   // brak zgody lub niewspierane
+  }
+
+  // Zawsze najpierw podgląd: tekst ze schowka trafia do pola, który można poprawić; import dopiero po „Importuj”.
   async function pasteFromClipboard() {
-    let text = '';
-    try { text = await navigator.clipboard.readText(); } catch (e) { /* brak zgody lub przeglądarka nie pozwala — okno z polem tekstowym */ }
-    if (text && text.trim() && importPasted(text)) return;
-    openPasteDialog(text, text && text.trim()
-      ? 'W schowku nie znaleziono wpisów (nagłówki # i listy -). Popraw tekst albo wklej inny.'
-      : 'Nie udało się odczytać schowka. Wklej tekst w pole poniżej (przytrzymaj → Wklej).');
+    const text = await readClipboardText();
+    openPasteDialog(text, text.trim()
+      ? 'Sprawdź i w razie potrzeby popraw tekst, potem zatwierdź import.'
+      : 'Schowek jest pusty albo przeglądarka nie dała do niego dostępu. Wklej tekst w pole poniżej (przytrzymaj → Wklej).');
   }
 
   function openPasteDialog(text, msg) {
@@ -2885,23 +2888,40 @@ ${nodes.map(note).join('\n')}
       dlg.addEventListener('click', (e) => { if (e.target === dlg) dlg.close(); });
       document.body.append(dlg);
     }
+    const info = h('p', { class: 'hint', id: 'pasteInfo' });
+    const go = h('button', { class: 'btn primary', type: 'button' }, icon('upload'), 'Importuj');
     const ta = h('textarea', { id: 'pasteText', rows: '10', spellcheck: 'false', autocomplete: 'off', placeholder: '# Tytuł notatki\n- punkt\n  - podpunkt' });
+    const refresh = () => {
+      const r = parseMarkdown(ta.value), n = countNodes(r);
+      info.textContent = n ? `Rozpoznano wpisów: ${n} · nowych notatek głównych: ${r.length}` : 'Nie rozpoznano żadnych wpisów (nagłówki # i listy -).';
+      go.disabled = !n;
+    };
+    ta.addEventListener('input', refresh);
     ta.value = text || '';
+    go.addEventListener('click', () => {
+      const v = ta.value;
+      if (!countNodes(parseMarkdown(v))) return;
+      dlg.close(); importPasted(v);
+    });
     dlg.replaceChildren(h('div', { class: 'sheet-inner' },
       h('div', { class: 'sheet-head' },
         h('h2', {}, 'Importuj z tekstu'),
         h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Zamknij', onclick: () => dlg.close() }, icon('x'))),
       h('p', { class: 'hint', style: 'margin-top:0' }, msg),
       ta,
-      h('div', { class: 'btn-row' },
+      info,
+      h('div', { class: 'two pair' },
+        h('button', { class: 'btn', type: 'button', onclick: async () => {
+          const t = await readClipboardText();
+          if (t.trim()) { ta.value = t; refresh(); } else toast('Nie udało się odczytać schowka — wklej ręcznie w pole.', { duration: 5000 });
+        } }, icon('copy'), 'Wklej ze schowka'),
+        h('button', { class: 'btn', type: 'button', onclick: () => { ta.value = ''; refresh(); ta.focus(); } }, 'Wyczyść')),
+      h('div', { class: 'btn-row', style: 'margin-top:.5rem' },
         h('button', { class: 'btn', type: 'button', onclick: () => dlg.close() }, 'Anuluj'),
-        h('button', { class: 'btn primary', type: 'button', onclick: () => {
-          const v = ta.value;
-          if (!v.trim() || !countNodes(parseMarkdown(v))) { toast('Nie znaleziono wpisów (nagłówki # i listy -).', { duration: 5000 }); return; }
-          dlg.close(); importPasted(v);
-        } }, icon('upload'), 'Importuj'))));
+        go)));
+    refresh();
     dlg.showModal();
-    if (!text) ta.focus();
+    if (!ta.value) ta.focus();
   }
 
   /* ================= Tryb kazalnicy =================
