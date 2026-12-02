@@ -1800,7 +1800,7 @@
             } }, '☑'),
           h('span', { class: 'hint' }, '**b**  *i*  ~~s~~  ==zakreślenie==  [ ] / [x] zadanie'))),
 
-      isRoot ? h('div', { class: 'two' },
+      isRoot ? h('div', { class: 'two pair' },
         h('button', { class: 'btn fav-toggle' + (node.fav ? ' on' : ''), type: 'button', 'aria-pressed': String(!!node.fav),
           onclick: act((id) => { const l = locate(id); if (l) l.node.fav = !l.node.fav; }) },
           icon('star', '1.2em', !!node.fav), node.fav ? 'W ulubionych' : 'Ulubione'),
@@ -1824,10 +1824,10 @@
       isRoot ? h('p', { class: 'when' }, 'Utworzono: ', h('time', { datetime: node.created }, fmtDate(node.created))) : null,
 
       // najczęstsze akcje: dodawanie, wątek, kazalnica
-      isArch() ? null : h('div', { class: 'two' },
+      isArch() ? null : h('div', { class: 'two pair' },
         h('button', { class: 'btn', type: 'button', onclick: () => { const id = sheetCtx.id; commitSheet(); $('#sheet').close(); setTarget(id); } }, icon('plus'), 'Podwęzeł'),
         h('button', { class: 'btn', type: 'button', onclick: () => { const p = parent ? parent.id : null; commitSheet(); $('#sheet').close(); setTarget(p); } }, icon('plus'), 'Obok')),
-      h('div', { class: 'two', style: isArch() ? '' : 'margin-top:.5rem' },
+      h('div', { class: 'two pair', style: isArch() ? '' : 'margin-top:.5rem' },
         isArch() ? null : h('button', { class: 'btn', type: 'button', onclick: () => { const id = sheetCtx.id; commitSheet(); $('#sheet').close(); const l = locate(id); if (l) enterFromRow(l.node, true); } },
           icon('chev'), 'Wątek'),
         h('button', { class: 'btn', type: 'button', title: `Tryb kazalnicy (ok. ${pulpitMinutes(node)} min)`, onclick: () => { const id = sheetCtx.id; commitSheet(); $('#sheet').close(); openPulpit(id); } },
@@ -1840,7 +1840,7 @@
           tool('down', 'W dół', siblingIndex(loc, 1) >= 0, (id) => moveNode(id, 1)),
           tool('indent', 'Wcięcie', siblingIndex(loc, -1) >= 0, indentNode),
           tool('outdent', 'Wysuń', !!parent, outdentNode)),
-        isArch() ? null : h('div', { class: 'two', style: 'margin-top:.5rem' },
+        isArch() ? null : h('div', { class: 'two pair', style: 'margin-top:.5rem' },
           h('button', { class: 'btn', type: 'button', onclick: () => { commitSheet(); openMovePicker(sheetCtx.id, false); } }, icon('move'), 'Przenieś…'),
           h('button', { class: 'btn', type: 'button', onclick: () => { commitSheet(); openMovePicker(sheetCtx.id, true); } }, icon('copy'), 'Kopiuj…'))),
 
@@ -2854,6 +2854,56 @@ ${nodes.map(note).join('\n')}
     }, { backup: true });
   }
 
+  /* ================= Import ze schowka =================
+     Wklejony tekst .md (nagłówki #, listy -, wcięcia) trafia na koniec jako nowe notatki — bez pytania o zastąpienie; „Cofnij” przywraca stan.
+     Lista bez nagłówka # daje osobną notatkę z każdego elementu najwyższego poziomu (żeby była jedna, zacznij od linii „# Tytuł”). */
+  function importPasted(text) {
+    const imported = parseMarkdown(text), n = countNodes(imported);
+    if (!n) return false;
+    if (isArch()) setView('main');
+    destructive(`Zaimportowano ${n} ${n === 1 ? 'wpis' : 'wpisów'} ze schowka`, () => {
+      state.roots = [...state.roots, ...imported];
+      state.targetId = null;
+    });
+    setTimeout(() => flash(imported[0].id), 50);
+    return true;
+  }
+
+  async function pasteFromClipboard() {
+    let text = '';
+    try { text = await navigator.clipboard.readText(); } catch (e) { /* brak zgody lub przeglądarka nie pozwala — okno z polem tekstowym */ }
+    if (text && text.trim() && importPasted(text)) return;
+    openPasteDialog(text, text && text.trim()
+      ? 'W schowku nie znaleziono wpisów (nagłówki # i listy -). Popraw tekst albo wklej inny.'
+      : 'Nie udało się odczytać schowka. Wklej tekst w pole poniżej (przytrzymaj → Wklej).');
+  }
+
+  function openPasteDialog(text, msg) {
+    let dlg = document.getElementById('pasteDlg');
+    if (!dlg) {
+      dlg = h('dialog', { id: 'pasteDlg', class: 'sheet', 'aria-label': 'Import z tekstu' });
+      dlg.addEventListener('click', (e) => { if (e.target === dlg) dlg.close(); });
+      document.body.append(dlg);
+    }
+    const ta = h('textarea', { id: 'pasteText', rows: '10', spellcheck: 'false', autocomplete: 'off', placeholder: '# Tytuł notatki\n- punkt\n  - podpunkt' });
+    ta.value = text || '';
+    dlg.replaceChildren(h('div', { class: 'sheet-inner' },
+      h('div', { class: 'sheet-head' },
+        h('h2', {}, 'Importuj z tekstu'),
+        h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Zamknij', onclick: () => dlg.close() }, icon('x'))),
+      h('p', { class: 'hint', style: 'margin-top:0' }, msg),
+      ta,
+      h('div', { class: 'btn-row' },
+        h('button', { class: 'btn', type: 'button', onclick: () => dlg.close() }, 'Anuluj'),
+        h('button', { class: 'btn primary', type: 'button', onclick: () => {
+          const v = ta.value;
+          if (!v.trim() || !countNodes(parseMarkdown(v))) { toast('Nie znaleziono wpisów (nagłówki # i listy -).', { duration: 5000 }); return; }
+          dlg.close(); importPasted(v);
+        } }, icon('upload'), 'Importuj'))));
+    dlg.showModal();
+    if (!text) ta.focus();
+  }
+
   /* ================= Tryb kazalnicy =================
      Pełnoekranowy widok tylko do odczytu: konspekt jednej notatki (albo gałęzi) dużą czcionką, domyślnie ciemny, z blokadą wygaszania ekranu.
      Bieżące hasło jest podświetlone, a dotknięcie dołu / góry ekranu (lub PageDown / PageUp) przesuwa je o jedno hasło; punkty (## = podwęzły notatki) mają skoki ▲ ▼ / strzałki ← →; stoper z celem czasu (kolor + wibracja przy 5 min do końca i po przekroczeniu).
@@ -3203,6 +3253,7 @@ ${nodes.map(note).join('\n')}
       item('book', 'Biblia', () => openBible()),
       item('book', 'Studium Biblii (3xZ)', openStudies),
       item('pulpit', 'Nowe kazanie', newSermon),
+      item('upload', 'Wklej ze schowka (.md)', pasteFromClipboard),
       item('map', 'Podgląd mapy myśli', openMapView),
       item('archive', arch ? 'Wróć do notatek' : 'Archiwum' + (archived ? ` (${archived})` : ''), () => setView(arch ? 'main' : 'archive')),
       h('hr', {}),
@@ -3339,6 +3390,8 @@ ${nodes.map(note).join('\n')}
           h('div', { class: 'two', style: 'margin-top:.5rem' },
             h('button', { class: 'btn', type: 'button', onclick: () => shareMd() }, icon('share'), 'Udostępnij…'),
             h('button', { class: 'btn', type: 'button', onclick: () => exportDoc() }, icon('download'), 'Widok .html')),
+          h('div', { class: 'stack', style: 'margin-top:.5rem' },
+            h('button', { class: 'btn', type: 'button', onclick: () => { $('#settings').close(); pasteFromClipboard(); } }, icon('upload'), 'Wklej ze schowka (.md)')),
           h('p', { class: 'hint' }, 'Plik .md jest kopią zapasową (import przywraca notatki), „Widok .html” to sformatowana strona do czytania lub wydruku — nie da się go zaimportować. Rób eksport .md od czasu do czasu: dane przeglądarki można stracić. Pojedynczą notatkę lub gałąź wyeksportujesz w jej oknie.'),
           more('Format .md', h('p', { class: 'hint' }, 'Zgodny z markmap.js.org: # notatka, ## podwęzeł, niżej lista; **pogrubienie**, *kursywa*, ~~przekreślenie~~. Import rozpoznaje też starszy format z myślnikami.'))),
         h('div', { class: 'section' },

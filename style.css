@@ -667,3 +667,14 @@ a.ext-link { color: var(--accent); text-decoration: underline; text-underline-of
 .sheet-more > summary::after { content: '›'; font-size: 1.3rem; line-height: 1; color: var(--muted); transition: transform .15s ease; }
 .sheet-more[open] > summary::after { transform: rotate(90deg); }
 .sheet-more > .field { margin-bottom: 0; }
+
+/* ===== Dwie kolumny przycisków także na wąskim ekranie (okno notatki) ===== */
+.two.pair { grid-template-columns: 1fr 1fr; }
+.two.pair > .btn { min-width: 0; padding-left: .5rem; padding-right: .5rem; }
+
+/* ===== Import z tekstu ===== */
+#pasteText {
+  display: block; width: 100%; min-height: 40dvh; max-height: 60dvh; padding: .6rem .8rem; border-radius: .8rem;
+  border: 1px solid var(--line); background: var(--bg); color: inherit; font-family: var(--mono); font-size: max(16px, 1rem);
+  line-height: 1.4; resize: vertical; white-space: pre; overflow: auto;
+}
