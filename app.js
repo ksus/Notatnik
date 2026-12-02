@@ -755,11 +755,13 @@
     prev.children.push(l.node);
     prev.collapsed = false;
   }
+  // Wysunięcie działa tylko w obrębie jednej notatki: podwęzeł pod notatką główną nie wychodzi na poziom główny
+  // (od tego jest „Przenieś…” → „Poziom główny”).
+  const canOutdent = (l) => !!(l && l.parent && locate(l.parent.id).parent);
   function outdentNode(id) {           // wychodzi poziom wyżej, zaraz za rodzicem
-    const l = locate(id); if (!l || !l.parent) return;
+    const l = locate(id); if (!canOutdent(l)) return;
     const pl = locate(l.parent.id);
     l.list.splice(l.index, 1);
-    if (!pl.parent) l.node.archived = !!pl.node.archived;   // nowa notatka główna zostaje tam, gdzie był jej rodzic
     pl.list.splice(pl.index + 1, 0, l.node);
   }
   function removeNode(id) {
@@ -1839,7 +1841,7 @@
           tool('up', 'W górę', siblingIndex(loc, -1) >= 0, (id) => moveNode(id, -1)),
           tool('down', 'W dół', siblingIndex(loc, 1) >= 0, (id) => moveNode(id, 1)),
           tool('indent', 'Wcięcie', siblingIndex(loc, -1) >= 0, indentNode),
-          tool('outdent', 'Wysuń', !!parent, outdentNode)),
+          tool('outdent', 'Wysuń', canOutdent(loc), outdentNode)),
         isArch() ? null : h('div', { class: 'two pair', style: 'margin-top:.5rem' },
           h('button', { class: 'btn', type: 'button', onclick: () => { commitSheet(); openMovePicker(sheetCtx.id, false); } }, icon('move'), 'Przenieś…'),
           h('button', { class: 'btn', type: 'button', onclick: () => { commitSheet(); openMovePicker(sheetCtx.id, true); } }, icon('copy'), 'Kopiuj…'))),
