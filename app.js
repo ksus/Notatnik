@@ -1698,6 +1698,7 @@
 
   /* ================= Arkusz notatki ================= */
   let sheetCtx = null; // { id, tags[] }
+  let sheetMore = false; // czy zwinięta grupa „Więcej” w oknie notatki jest otwarta
 
   function openNodeSheet(id) {
     const loc = locate(id); if (!loc) return;
@@ -1799,17 +1800,17 @@
             } }, '☑'),
           h('span', { class: 'hint' }, '**b**  *i*  ~~s~~  ==zakreślenie==  [ ] / [x] zadanie'))),
 
-      isRoot ? h('button', { class: 'btn fav-toggle' + (node.fav ? ' on' : ''), type: 'button', 'aria-pressed': String(!!node.fav),
-        onclick: act((id) => { const l = locate(id); if (l) l.node.fav = !l.node.fav; }) },
-        icon('star', '1.2em', !!node.fav), node.fav ? 'W ulubionych' : 'Dodaj do ulubionych') : null,
-
-      isRoot && !isStudyNode(node) ? h('button', { class: 'btn', type: 'button', style: 'width:100%;margin-top:.5rem',
-        onclick: act((id) => {
-          const l = locate(id); if (!l) return;
-          const nt = isSermonNode(l.node) ? l.node.tags.filter((x) => x !== SERMON_TAG) : [...l.node.tags, SERMON_TAG];
-          l.node.tags = nt; sheetCtx.tags = [...nt];
-          state.settings.sermonsCollapsed = false; saveSettings();
-        }) }, icon('pulpit'), isSermonNode(node) ? 'Przenieś z Kazań do Notatek' : 'Przenieś do Kazań') : null,
+      isRoot ? h('div', { class: 'two' },
+        h('button', { class: 'btn fav-toggle' + (node.fav ? ' on' : ''), type: 'button', 'aria-pressed': String(!!node.fav),
+          onclick: act((id) => { const l = locate(id); if (l) l.node.fav = !l.node.fav; }) },
+          icon('star', '1.2em', !!node.fav), node.fav ? 'W ulubionych' : 'Ulubione'),
+        !isStudyNode(node) ? h('button', { class: 'btn fav-toggle', type: 'button',
+          onclick: act((id) => {
+            const l = locate(id); if (!l) return;
+            const nt = isSermonNode(l.node) ? l.node.tags.filter((x) => x !== SERMON_TAG) : [...l.node.tags, SERMON_TAG];
+            l.node.tags = nt; sheetCtx.tags = [...nt];
+            state.settings.sermonsCollapsed = false; saveSettings();
+          }) }, icon('pulpit'), isSermonNode(node) ? 'Z Kazań' : 'Do Kazań') : null) : null,
 
       isRoot ? h('div', { class: 'field' },
         h('span', { class: 'lbl' }, 'Tagi'),
@@ -1822,6 +1823,16 @@
 
       isRoot ? h('p', { class: 'when' }, 'Utworzono: ', h('time', { datetime: node.created }, fmtDate(node.created))) : null,
 
+      // najczęstsze akcje: dodawanie, wątek, kazalnica
+      isArch() ? null : h('div', { class: 'two' },
+        h('button', { class: 'btn', type: 'button', onclick: () => { const id = sheetCtx.id; commitSheet(); $('#sheet').close(); setTarget(id); } }, icon('plus'), 'Podwęzeł'),
+        h('button', { class: 'btn', type: 'button', onclick: () => { const p = parent ? parent.id : null; commitSheet(); $('#sheet').close(); setTarget(p); } }, icon('plus'), 'Obok')),
+      h('div', { class: 'two', style: isArch() ? '' : 'margin-top:.5rem' },
+        isArch() ? null : h('button', { class: 'btn', type: 'button', onclick: () => { const id = sheetCtx.id; commitSheet(); $('#sheet').close(); const l = locate(id); if (l) enterFromRow(l.node, true); } },
+          icon('chev'), 'Wątek'),
+        h('button', { class: 'btn', type: 'button', title: `Tryb kazalnicy (ok. ${pulpitMinutes(node)} min)`, onclick: () => { const id = sheetCtx.id; commitSheet(); $('#sheet').close(); openPulpit(id); } },
+          icon('pulpit'), 'Kazalnica')),
+
       h('div', { class: 'field' },
         h('span', { class: 'lbl' }, 'Struktura'),
         h('div', { class: 'grid4' },
@@ -1830,32 +1841,23 @@
           tool('indent', 'Wcięcie', siblingIndex(loc, -1) >= 0, indentNode),
           tool('outdent', 'Wysuń', !!parent, outdentNode)),
         isArch() ? null : h('div', { class: 'two', style: 'margin-top:.5rem' },
-          h('button', { class: 'btn', type: 'button', onclick: () => { commitSheet(); openMovePicker(sheetCtx.id, false); } }, icon('move'), 'Przenieś do…'),
-          h('button', { class: 'btn', type: 'button', onclick: () => { commitSheet(); openMovePicker(sheetCtx.id, true); } }, icon('copy'), 'Kopiuj do…'))),
+          h('button', { class: 'btn', type: 'button', onclick: () => { commitSheet(); openMovePicker(sheetCtx.id, false); } }, icon('move'), 'Przenieś…'),
+          h('button', { class: 'btn', type: 'button', onclick: () => { commitSheet(); openMovePicker(sheetCtx.id, true); } }, icon('copy'), 'Kopiuj…'))),
 
-      isArch() ? null : h('div', { class: 'two' },
-        h('button', { class: 'btn', type: 'button', onclick: () => { const id = sheetCtx.id; commitSheet(); $('#sheet').close(); setTarget(id); } }, icon('plus'), 'Podwęzeł'),
-        h('button', { class: 'btn', type: 'button', onclick: () => { const p = parent ? parent.id : null; commitSheet(); $('#sheet').close(); setTarget(p); } }, icon('plus'), 'Obok')),
-      isArch() ? null : h('div', { class: 'stack', style: 'margin-top:.5rem' },
-        h('button', { class: 'btn', type: 'button', onclick: () => { const id = sheetCtx.id; commitSheet(); $('#sheet').close(); const l = locate(id); if (l) enterFromRow(l.node, true); } },
-          icon('chev'), 'Wejdź w wątek')),
-      h('div', { class: 'stack', style: 'margin-top:.5rem' },
-        h('button', { class: 'btn', type: 'button', onclick: () => { const id = sheetCtx.id; commitSheet(); $('#sheet').close(); openPulpit(id); } },
-          icon('pulpit'), `Tryb kazalnicy (ok. ${pulpitMinutes(node)} min)`)),
-
-      isRoot ? h('div', { class: 'stack', style: 'margin-top:.5rem' },
-        h('button', { class: 'btn', type: 'button', onclick: () => archiveFromSheet() },
-          icon(node.archived ? 'unarchive' : 'archive'), node.archived ? 'Przywróć z archiwum' : 'Przenieś do archiwum')) : null,
-
-      h('div', { class: 'two', style: 'margin-top:.5rem' },
-        h('button', { class: 'btn', type: 'button', onclick: () => exportBranch(false) }, icon('download'), isRoot ? 'Eksport notatki .md' : 'Eksport gałęzi .md'),
-        h('button', { class: 'btn', type: 'button', onclick: () => exportBranch(true) }, icon('share'), 'Udostępnij…')),
-      h('div', { class: 'stack', style: 'margin-top:.5rem' },
-        h('button', { class: 'btn', type: 'button', onclick: () => exportBranchDoc() }, icon('download'), 'Sformatowany widok .html')),
-
-      h('div', { class: 'field' },
-        h('span', { class: 'lbl' }, 'Mapa myśli (markmap)'),
-        mapButtons((f) => exportBranchMap(f))),
+      // rzadziej używane: archiwum i eksport — zwinięte (stan pamiętany do odświeżenia strony)
+      h('details', { class: 'sheet-more', open: sheetMore, ontoggle: (e) => { sheetMore = e.target.open; } },
+        h('summary', {}, isRoot ? 'Więcej: archiwum i eksport' : 'Więcej: eksport'),
+        isRoot ? h('div', { class: 'stack', style: 'margin-top:.5rem' },
+          h('button', { class: 'btn', type: 'button', onclick: () => archiveFromSheet() },
+            icon(node.archived ? 'unarchive' : 'archive'), node.archived ? 'Przywróć z archiwum' : 'Przenieś do archiwum')) : null,
+        h('div', { class: 'two', style: 'margin-top:.5rem' },
+          h('button', { class: 'btn', type: 'button', onclick: () => exportBranch(false) }, icon('download'), isRoot ? 'Eksport notatki .md' : 'Eksport gałęzi .md'),
+          h('button', { class: 'btn', type: 'button', onclick: () => exportBranch(true) }, icon('share'), 'Udostępnij…')),
+        h('div', { class: 'stack', style: 'margin-top:.5rem' },
+          h('button', { class: 'btn', type: 'button', onclick: () => exportBranchDoc() }, icon('download'), 'Sformatowany widok .html')),
+        h('div', { class: 'field' },
+          h('span', { class: 'lbl' }, 'Mapa myśli (markmap)'),
+          mapButtons((f) => exportBranchMap(f)))),
 
       h('div', { class: 'btn-row' },
         h('button', { class: 'btn danger', type: 'button', onclick: () => deleteFromSheet() }, icon('trash'), 'Usuń'),

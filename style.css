@@ -656,3 +656,14 @@ a.ext-link { color: var(--accent); text-decoration: underline; text-underline-of
 .mv-target { margin: 0 0 .5rem; font-size: .85rem; color: var(--muted); overflow-wrap: anywhere; }
 .mv-target b { color: var(--ink); }
 .mv-foot .btn:disabled { opacity: .45; }
+
+/* ===== Okno notatki: zwijana grupa „Więcej” ===== */
+.sheet-more { margin-top: .7rem; }
+.sheet-more > summary {
+  display: flex; align-items: center; justify-content: space-between; min-height: 2.7rem; padding: 0 1rem;
+  border-radius: .8rem; background: var(--surface-2); font-weight: 600; cursor: pointer; list-style: none;
+}
+.sheet-more > summary::-webkit-details-marker { display: none; }
+.sheet-more > summary::after { content: '›'; font-size: 1.3rem; line-height: 1; color: var(--muted); transition: transform .15s ease; }
+.sheet-more[open] > summary::after { transform: rotate(90deg); }
+.sheet-more > .field { margin-bottom: 0; }
