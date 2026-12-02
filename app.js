@@ -56,6 +56,8 @@
     settings: '<path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/>',
     star: '<path d="M12 3.5l2.6 5.4 5.9.8-4.3 4.1 1 5.9L12 16.9l-5.2 2.8 1-5.9-4.3-4.1 5.9-.8z"/>',    chev: '<path d="m9 6 6 6-6 6"/>',
     back: '<path d="m15 6-6 6 6 6"/>',
+    move: '<path d="M3 12h13M11 6l6 6-6 6M21 4v16"/>',
+    copy: '<rect width="12" height="12" x="9" y="9" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/>',
     archive: '<rect width="20" height="5" x="2" y="3" rx="1"/><path d="M4 8v11a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8"/><path d="M10 12h4"/>',
     unarchive: '<rect width="20" height="5" x="2" y="3" rx="1"/><path d="M4 8v11a2 2 0 0 0 2 2h2"/><path d="M20 8v11a2 2 0 0 1-2 2h-2"/><path d="m9 15 3-3 3 3"/><path d="M12 12v9"/>',
     trash: '<path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/>',
@@ -1826,7 +1828,10 @@
           tool('up', 'W górę', siblingIndex(loc, -1) >= 0, (id) => moveNode(id, -1)),
           tool('down', 'W dół', siblingIndex(loc, 1) >= 0, (id) => moveNode(id, 1)),
           tool('indent', 'Wcięcie', siblingIndex(loc, -1) >= 0, indentNode),
-          tool('outdent', 'Wysuń', !!parent, outdentNode))),
+          tool('outdent', 'Wysuń', !!parent, outdentNode)),
+        isArch() ? null : h('div', { class: 'two', style: 'margin-top:.5rem' },
+          h('button', { class: 'btn', type: 'button', onclick: () => { commitSheet(); openMovePicker(sheetCtx.id, false); } }, icon('move'), 'Przenieś do…'),
+          h('button', { class: 'btn', type: 'button', onclick: () => { commitSheet(); openMovePicker(sheetCtx.id, true); } }, icon('copy'), 'Kopiuj do…'))),
 
       isArch() ? null : h('div', { class: 'two' },
         h('button', { class: 'btn', type: 'button', onclick: () => { const id = sheetCtx.id; commitSheet(); $('#sheet').close(); setTarget(id); } }, icon('plus'), 'Podwęzeł'),
@@ -1899,6 +1904,146 @@
     sheetCtx = null;
     $('#sheet').close();
     destructive('Notatka usunięta', () => removeNode(id));
+  }
+
+  /* ================= Przenieś / kopiuj do… =================
+     Okno wyboru miejsca docelowego dla notatki lub podwęzła (razem z jego gałęzią).
+     Przenoszenie zachowuje id; kopia dostaje nowe id w całej gałęzi. Operacja jest cofana przez destructive(). */
+  const MAX_DEPTH = 60;   // jak w sanitizeNodes — głębsze węzły zostałyby przy wczytaniu po cichu obcięte
+  const treeHeight = (n) => 1 + n.children.reduce((m, c) => Math.max(m, treeHeight(c)), 0);
+  const cloneTree = (n) => ({ ...n, id: uid(), tags: [...n.tags], children: n.children.map(cloneTree) });
+  const isInside = (anc, id) => !!locate(id, anc.children);
+
+  // '' gdy wolno, w przeciwnym razie powód odmowy. where: 'child' (jako podwęzeł celu; destId=null → notatka główna) | 'after' (zaraz za celem)
+  function placeCheck(id, destId, where, copy) {
+    const l = locate(id); if (!l) return 'Nie znaleziono notatki.';
+    const d = destId ? locate(destId) : null;
+    if (destId && !d) return 'Nie znaleziono celu.';
+    if (!copy && d && (d.node.id === id || isInside(l.node, destId))) return 'Nie można przenieść notatki do niej samej ani do jej własnej gałęzi.';
+    const depth = where === 'child' ? (d ? d.depth + 1 : 0) : d.depth;
+    if (depth + treeHeight(l.node) - 1 > MAX_DEPTH) return 'Gałąź byłaby zbyt głęboko zagnieżdżona w tym miejscu.';
+    return '';
+  }
+
+  function relocate(id, destId, where, copy) {
+    const why = placeCheck(id, destId, where, copy);
+    if (why) { toast(why, { duration: 6000 }); return; }
+    const src = locate(id), oldDepth = src.depth;
+    const label = plain(src.node.text), dst = destId ? plain(locate(destId).node.text) : '';
+    const cut = (s) => (s.length > 28 ? s.slice(0, 27) + '…' : s);
+    const msg = `${copy ? 'Skopiowano' : 'Przeniesiono'} „${cut(label)}” ` +
+      (!destId ? 'na poziom główny' : where === 'child' ? `do „${cut(dst)}”` : `obok „${cut(dst)}”`);
+    let newId = id;
+    destructive(msg, () => {
+      let node = src.node;
+      if (copy) { node = cloneTree(node); newId = node.id; }
+      else {
+        if (state.focusId && (state.focusId === id || locate(state.focusId, node.children))) {   // jak w removeNode: nie zostajemy w wątku, który wyszedł
+          state.focusId = src.parent ? src.parent.id : null; state.targetId = state.focusId;
+        }
+        src.list.splice(src.index, 1);
+      }
+      let list, at, newDepth;
+      const d = destId ? locate(destId) : null;       // po wycięciu — indeksy mogły się przesunąć
+      if (where === 'child') { newDepth = d ? d.depth + 1 : 0; list = d ? d.node.children : state.roots; at = list.length; if (d) d.node.collapsed = false; }
+      else { newDepth = d.depth; list = d.list; at = d.index + 1; }
+      // tagi, ulubione, archiwum i data dotyczą tylko notatek głównych
+      if (newDepth > 0 && oldDepth === 0) {
+        if (node.tags.length) node.text = (node.text + ' ' + node.tags.map((t) => '#' + t).join(' ')).slice(0, 2000);   // tagi zostają w tekście
+        node.tags = []; node.fav = false; node.archived = false;
+      } else if (newDepth === 0) {
+        if (oldDepth > 0) node.tags = [];
+        node.fav = copy ? false : (oldDepth === 0 && node.fav); node.archived = false;
+        if (copy) node.created = new Date().toISOString();
+      }
+      list.splice(at, 0, node);
+      for (const a of pathTo(newId).slice(0, -1)) a.collapsed = false;   // żeby wynik był widoczny
+      state.targetId = null;
+    });
+    flash(newId);
+  }
+
+  let mvCtx = null;   // { id, copy, sel: undefined (brak) | null (poziom główny) | id celu, q, open: Set rozwiniętych }
+  function openMovePicker(id, copy) {
+    const loc = locate(id); if (!loc) return;
+    const kids = countNodes(loc.node.children);
+    mvCtx = { id, copy, sel: undefined, q: '', open: new Set(pathTo(id).slice(0, -1).map((n) => n.id)) };
+    let dlg = document.getElementById('moveDlg');
+    if (!dlg) {
+      dlg = h('dialog', { id: 'moveDlg', class: 'sheet', 'aria-label': 'Wybór miejsca docelowego' });
+      dlg.addEventListener('click', (e) => { if (e.target === dlg) dlg.close(); });
+      dlg.addEventListener('close', () => { mvCtx = null; });
+      document.body.append(dlg);
+    }
+    dlg.replaceChildren(h('div', { class: 'sheet-inner' },
+      h('div', { class: 'sheet-head' },
+        h('h2', {}, copy ? 'Kopiuj do…' : 'Przenieś do…'),
+        h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Zamknij', onclick: () => dlg.close() }, icon('x'))),
+      h('p', { class: 'mv-subject' }, h('b', {}, plain(loc.node.text)), kids ? ` — razem z podwęzłami (${kids})` : ''),
+      h('div', { class: 'field mv-searchbox' },
+        h('input', { type: 'text', placeholder: 'Szukaj notatki docelowej…', autocomplete: 'off', 'aria-label': 'Szukaj notatki docelowej',
+          oninput: (e) => { if (mvCtx) { mvCtx.q = e.target.value; renderMovePicker(); } } })),
+      h('div', { id: 'mvList', class: 'mv-list' }),
+      h('div', { id: 'mvFoot', class: 'mv-foot' })));
+    renderMovePicker();
+    dlg.showModal();
+  }
+
+  function renderMovePicker() {
+    const c = mvCtx; if (!c) return;
+    const dlg = document.getElementById('moveDlg'), src = locate(c.id);
+    if (!src) { dlg.close(); return; }
+    const q = c.q.trim().toLowerCase().replace(/^#/, '');
+    const blocked = (n) => !c.copy && (n.id === c.id || isInside(src.node, n.id));
+    const pick = (v) => () => { c.sel = v; renderMovePicker(); };
+    const rows = [];
+    const row = (n, depth, sub) => {
+      const dis = blocked(n), on = c.sel === n.id, open = c.open.has(n.id);
+      rows.push(h('div', { class: 'mv-item' + (on ? ' on' : '') + (dis ? ' dis' : ''), style: `padding-left:${(0.2 + depth * 1.1).toFixed(2)}rem` },
+        n.children.length && !q
+          ? h('button', { class: 'mv-tg' + (open ? ' open' : ''), type: 'button', 'aria-label': open ? 'Zwiń' : 'Rozwiń',
+              onclick: () => { open ? c.open.delete(n.id) : c.open.add(n.id); renderMovePicker(); } }, icon('chev', '1em'))
+          : h('span', { class: 'mv-tg-sp' }),
+        h('button', { class: 'mv-name', type: 'button', disabled: dis, 'aria-pressed': String(on), onclick: pick(n.id) },
+          h('span', { class: 'mv-t' }, plain(n.text)),
+          dis ? h('span', { class: 'mv-sub' }, n.id === c.id ? 'przenoszona notatka' : 'jej własna gałąź') : sub ? h('span', { class: 'mv-sub' }, sub) : null)));
+    };
+    if (!q) {
+      const walk = (nodes, depth) => { for (const n of nodes) { row(n, depth); if (n.children.length && c.open.has(n.id)) walk(n.children, depth + 1); } };
+      walk(activeRoots(), 0);
+    } else {
+      const walk = (nodes, path) => { for (const n of nodes) { if (textMatch(n, q)) row(n, 0, path.join(' › ')); walk(n.children, [...path, plain(n.text)]); } };
+      walk(activeRoots(), []);
+    }
+    const rootRow = h('div', { class: 'mv-item mv-root' + (c.sel === null ? ' on' : '') },
+      h('span', { class: 'mv-tg-sp' }),
+      h('button', { class: 'mv-name', type: 'button', 'aria-pressed': String(c.sel === null), onclick: pick(null) },
+        h('span', { class: 'mv-t' }, 'Poziom główny'), h('span', { class: 'mv-sub' }, 'jako osobna notatka')));
+    $('#mvList').replaceChildren(rootRow, ...(rows.length ? rows : [h('p', { class: 'hint' }, 'Brak wyników.')]));
+
+    const foot = $('#mvFoot'), dest = c.sel, verb = c.copy ? 'Kopiuj' : 'Przenieś';
+    if (dest === undefined) { foot.replaceChildren(h('p', { class: 'hint' }, 'Wybierz notatkę docelową.')); return; }
+    const opts = dest ? [['child', `${verb} jako podwęzeł`, true], ['after', `${verb} obok (za nią)`, false]] : [['child', `${verb} jako notatkę główną`, true]];
+    const btns = [], whys = [];
+    for (const [where, label, primary] of opts) {
+      const why = placeCheck(c.id, dest, where, c.copy);
+      if (why) whys.push(why);
+      btns.push(h('button', { class: 'btn' + (primary ? ' primary' : ''), type: 'button', disabled: !!why, onclick: () => commitMove(dest, where) }, label));
+    }
+    foot.replaceChildren(
+      h('p', { class: 'mv-target' }, 'Cel: ', h('b', {}, dest ? pathTo(dest).map((n) => plain(n.text)).join(' › ') : 'Poziom główny')),
+      h('div', { class: 'two' }, btns),
+      ...uniq(whys).map((w) => h('p', { class: 'hint' }, w)));
+  }
+
+  function commitMove(destId, where) {
+    const c = mvCtx; if (!c) return;
+    const { id, copy } = c;
+    if (placeCheck(id, destId, where, copy)) return;
+    document.getElementById('moveDlg').close();
+    const sh = $('#sheet');
+    if (sh.open) { sheetCtx = null; sh.close(); }   // notatka była już zapisana przy otwieraniu wyboru
+    relocate(id, destId, where, copy);
   }
 
   /* ================= Okno potwierdzenia ================= */
