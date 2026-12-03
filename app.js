@@ -965,8 +965,10 @@
   // przycisk Archiwum (z licznikiem), pasek archiwum i widoczność paska dodawania
   function renderChrome() {
     const arch = isArch(), count = state.roots.length - activeRoots().length;
-    const b = $('#btnMenu');
-    b.classList.toggle('active', arch);   // w archiwum ikona menu jest podświetlona (wyjście: Menu → Wróć do notatek)
+    const b = $('#btnArchive');
+    b.classList.toggle('active', arch);   // w archiwum ikona jest podświetlona; dotknięcie wraca do notatek
+    const al = arch ? 'Wróć do notatek' : 'Archiwum';
+    b.setAttribute('aria-label', al); b.title = al; b.setAttribute('aria-pressed', String(arch));
     const bar = $('#archbar');
     bar.hidden = !arch;
     if (arch) bar.replaceChildren(
@@ -3458,7 +3460,6 @@ ${nodes.map(note).join('\n')}
     }
   }
   function openMenu() {
-    const arch = isArch(), archived = state.roots.length - activeRoots().length;
     const item = (ico, label, fn) => h('button', { type: 'button', role: 'menuitem', onclick: () => { closeMenu(); fn(); } }, icon(ico), h('span', {}, label));
     menuEl = h('div', { class: 'menu', role: 'menu', 'aria-label': 'Menu' },
       item('book', 'Biblia', () => openBible()),
@@ -3466,7 +3467,6 @@ ${nodes.map(note).join('\n')}
       item('pulpit', 'Nowe kazanie', newSermon),
       item('upload', 'Wklej ze schowka (.md)', pasteFromClipboard),
       item('map', 'Podgląd mapy myśli', openMapView),
-      item('archive', arch ? 'Wróć do notatek' : 'Archiwum' + (archived ? ` (${archived})` : ''), () => setView(arch ? 'main' : 'archive')),
       item('tag', 'Tagi i grupy', openTagsDialog),
       h('hr', {}),
       item('unfold', 'Rozwiń wszystko', () => { setCollapsedAll(state.roots, false); saveNotes(); render(); }),
@@ -3663,6 +3663,8 @@ ${nodes.map(note).join('\n')}
     document.addEventListener('visibilitychange', updateWakeLock);
     updateWakeLock();
 
+    $('#btnArchive').append(icon('archive'));
+    $('#btnArchive').addEventListener('click', () => setView(isArch() ? 'main' : 'archive'));
     $('#btnSearch').append(icon('search'));
     $('#btnMenu').append(icon('more'));
     $('#btnMenu').addEventListener('click', () => (menuEl ? closeMenu() : openMenu()));

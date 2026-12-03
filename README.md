@@ -30,7 +30,7 @@ eksportuje mapę myśli do SVG, PNG i HTML oraz sformatowany widok notatek do HT
 - Formatowanie: `**pogrubienie**`, `*kursywa*`, `~~przekreślenie~~`, `==zakreślenie==`. Zadania: `[ ] do zrobienia` i `[x] zrobione` na początku tekstu — przy notatce pojawia się pole wyboru, które zaznaczasz dotknięciem. W oknie notatki są przyciski B / I / S / H oraz ☑ (przełącza: brak → `[ ]` → `[x]` → brak).
 - Archiwum notatek głównych: przesuń notatkę palcem **w prawo**, aby przenieść ją do archiwum, albo **w lewo**, aby ją usunąć (oba ruchy można cofnąć przyciskiem „Cofnij”). Za krótkie przesunięcie wraca na miejsce. To samo jest w oknie notatki: „Przenieś do archiwum”.
 - Podwęzły: przesuń wpis palcem **w lewo**, aby go usunąć (z „Cofnij”), albo **w prawo**, aby otworzyć „Przenieś…” — wybór notatki lub podwęzła docelowego; u góry okna przełącznik **Przenieś | Kopiuj**. Te same akcje są w oknie notatki. „Wysuń” działa tylko w obrębie jednej notatki.
-- Przycisk archiwum (pudełko, z licznikiem) u góry otwiera listę zarchiwizowanych tematów. W archiwum przesunięcie w prawo **przywraca** notatkę, w lewo usuwa ją na stałe (też z „Cofnij”). Archiwum ma własne wyszukiwanie i tagi.
+- Przycisk archiwum (pudełko) na górnym pasku, na lewo od lupy, otwiera listę zarchiwizowanych tematów; w archiwum jest podświetlony, a dotknięcie go wraca do notatek. W archiwum przesunięcie w prawo **przywraca** notatkę, w lewo usuwa ją na stałe (też z „Cofnij”). Archiwum ma własne wyszukiwanie i tagi.
 - Lupa: wyszukiwanie i filtrowanie po tagach.
 - Menu (⋯) → Ustawienia: sześć zwijanych grup (otwarcie jednej zamyka pozostałe) — *Wygląd i ekran*, *Dodawanie i udostępnianie*, *Eksport i import*, *Kopie zapasowe*, *Biblia i studia*, *Aplikacja i dane*.
 
