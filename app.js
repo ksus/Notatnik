@@ -1120,7 +1120,7 @@
   let gestureEnd = null;    // zakończenie trwającego gestu (zabezpieczenie, gdyby zdarzenie puszczenia nie dotarło do notatki)
 
   // Jeden punkt wejścia dla gestów na tytule notatki głównej:
-  //  • przesunięcie poziome: w prawo = archiwizuj (w archiwum: przywróć), w lewo = usuń (z opcją „Cofnij”),
+  //  • przesunięcie poziome: w prawo = archiwizuj (w archiwum: przywróć), w lewo = usuń (z opcją „Cofnij”); podwęzły: w prawo = „Przenieś…”,
   //  • przytrzymanie (dotyk) lub złapanie (mysz) i ruch w pionie = zmiana kolejności,
   //  • ruch palca w pionie przed końcem przytrzymania = zwykłe przewijanie listy.
   function armGesture(e, id, allowReorder) {
@@ -1156,9 +1156,11 @@
   }
 
   // Przesuwanie notatki w bok: pod spodem tło z etykietą akcji; po przekroczeniu progu puszczenie wykonuje akcję.
-  function beginSwipe(el, li, pid, x0, id, leftOnly = false) {
+  // child = podwęzeł: w lewo „Usuń”, w prawo „Przenieś…” (otwiera wybór celu; w archiwum bez ruchu w prawo).
+  function beginSwipe(el, li, pid, x0, id, child = false) {
     const row = $('.row', li); if (!row) return;
     const inArchive = isArch();
+    const leftOnly = child && inArchive;
     dragging = true;
     try { el.setPointerCapture(pid); } catch (err) { /* ignoruj */ }
     const W = row.offsetWidth, TH = Math.min(120, W * 0.3);
@@ -1171,7 +1173,7 @@
       dir = d;
       bg.className = 'swipe-bg ' + (d > 0 ? 'right' : 'left') + (armed ? ' armed' : '');
       bg.replaceChildren(...(d > 0
-        ? [icon(inArchive ? 'unarchive' : 'archive', '1.3em'), inArchive ? 'Przywróć' : 'Archiwizuj']
+        ? (child ? [icon('move', '1.3em'), 'Przenieś…'] : [icon(inArchive ? 'unarchive' : 'archive', '1.3em'), inArchive ? 'Przywróć' : 'Archiwizuj'])
         : [icon('trash', '1.3em'), 'Usuń']));
     };
     const update = () => {
@@ -1192,7 +1194,10 @@
       el.removeEventListener('pointercancel', onCancel);
       dragging = false; noClickUntil = Date.now() + 400;
       row.style.transition = 'transform .16s ease';
-      if (commit && armed) {
+      if (commit && armed && child && dir > 0) {
+        row.style.transform = '';                                      // wpis zostaje na miejscu — otwieramy tylko wybór celu
+        setTimeout(() => { render(); openMovePicker(id, false); }, 170);
+      } else if (commit && armed) {
         const d = dir;
         row.style.transform = `translateX(${d > 0 ? W : -W}px)`;     // wysuń poza ekran, potem wykonaj akcję
         setTimeout(() => {
@@ -1981,8 +1986,9 @@
     }
     dlg.replaceChildren(h('div', { class: 'sheet-inner' },
       h('div', { class: 'sheet-head' },
-        h('h2', {}, copy ? 'Kopiuj do…' : 'Przenieś do…'),
+        h('h2', { id: 'mvTitle' }, copy ? 'Kopiuj do…' : 'Przenieś do…'),
         h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Zamknij', onclick: () => dlg.close() }, icon('x'))),
+      h('div', { id: 'mvSeg', class: 'two pair mv-seg', role: 'group', 'aria-label': 'Operacja' }),
       h('p', { class: 'mv-subject' }, h('b', {}, plain(loc.node.text)), kids ? ` — razem z podwęzłami (${kids})` : ''),
       h('div', { class: 'field mv-searchbox' },
         h('input', { type: 'text', placeholder: 'Szukaj notatki docelowej…', autocomplete: 'off', 'aria-label': 'Szukaj notatki docelowej',
@@ -1999,6 +2005,11 @@
     if (!src) { dlg.close(); return; }
     const q = c.q.trim().toLowerCase().replace(/^#/, '');
     const blocked = (n) => !c.copy && (n.id === c.id || isInside(src.node, n.id));
+    if (c.sel) { const sl = locate(c.sel); if (!sl || blocked(sl.node)) c.sel = undefined; }   // po przełączeniu na „Przenieś” wcześniejszy wybór może być już niedozwolony
+    $('#mvTitle').textContent = c.copy ? 'Kopiuj do…' : 'Przenieś do…';
+    $('#mvSeg').replaceChildren(...[[false, 'Przenieś', 'move'], [true, 'Kopiuj', 'copy']].map(([cp, label, ico]) =>
+      h('button', { class: 'btn' + (c.copy === cp ? ' primary' : ''), type: 'button', 'aria-pressed': String(c.copy === cp),
+        onclick: () => { c.copy = cp; renderMovePicker(); } }, icon(ico), label)));
     const pick = (v) => () => { c.sel = v; renderMovePicker(); };
     const rows = [];
     const row = (n, depth, sub) => {

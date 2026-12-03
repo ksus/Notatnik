@@ -678,3 +678,6 @@ a.ext-link { color: var(--accent); text-decoration: underline; text-underline-of
   border: 1px solid var(--line); background: var(--bg); color: inherit; font-family: var(--mono); font-size: max(16px, 1rem);
   line-height: 1.4; resize: vertical; white-space: pre; overflow: auto;
 }
+
+/* ===== Przełącznik Przenieś | Kopiuj w oknie wyboru celu ===== */
+.mv-seg { flex: none; margin: 0 0 .6rem; }
