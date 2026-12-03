@@ -71,6 +71,7 @@
     outdent: '<path d="M20 4v16M15 12H4M9 7l-5 5 5 5"/>',
     download: '<path d="M12 4v11M7 10l5 5 5-5M5 20h14"/>',
     upload: '<path d="M12 16V5M7 10l5-5 5 5M5 20h14"/>',
+    file: '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M9 13h6M9 17h6"/>',
     camera: '<path d="M4 8h3l2-3h6l2 3h3a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1z"/><circle cx="12" cy="13.5" r="3.5"/>',
     pulpit: '<path d="M4 4h16v10H4z"/><path d="M12 14v6M8 20h8"/>',
     play: '<path d="M7 4.5v15l12-7.5z"/>',
@@ -3219,13 +3220,16 @@ ${nodes.map(note).join('\n')}
     if (signal) signal.addEventListener('abort', () => { clearTimeout(t); rej(new DOMException('Przerwano', 'AbortError')); }, { once: true });
   });
 
-  async function askGemini(b64, signal, onStatus = () => {}) {
+  // input: { b64 } (zdjęcie) albo { text, prompt } (tekst do skrócenia)
+  async function askGemini(input, signal, onStatus = () => {}) {
     const key = aiCfg.gKey.trim();
     if (!key) throw new Error('Brak klucza API Gemini — wpisz go w Ustawienia → Zdjęcia i AI (klucz utworzysz na aistudio.google.com/apikey).');
     const primary = (aiCfg.gModel.trim() || AI_DEFAULT.gModel).replace(/^models\//, '');
     const models = aiCfg.fallback === false ? [primary] : [primary, ...GEMINI_FALLBACKS.filter((m) => m !== primary)];
     const body = JSON.stringify({
-      contents: [{ parts: [{ text: PHOTO_PROMPT }, { inline_data: { mime_type: 'image/jpeg', data: b64 } }] }],
+      contents: [{ parts: input.b64
+        ? [{ text: PHOTO_PROMPT }, { inline_data: { mime_type: 'image/jpeg', data: input.b64 } }]
+        : [{ text: input.prompt + '\n\n' + input.text }] }],
       generationConfig: { temperature: 0.2, maxOutputTokens: 8192 },
     });
     let last = null;
@@ -3261,13 +3265,15 @@ ${nodes.map(note).join('\n')}
     throw new Error('Wszystkie modele Gemini są teraz przeciążone lub bez limitu — spróbuj za minutę.' + (last && last.message ? ` (${last.message})` : ''));
   }
 
-  async function askOllama(b64, signal) {
+  async function askOllama(input, signal) {
     const base = (aiCfg.oUrl.trim() || AI_DEFAULT.oUrl).replace(/\/+$/, '');
     const model = aiCfg.oModel.trim() || AI_DEFAULT.oModel;
     const d = await aiFetchJson(base + '/api/chat', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ model, stream: false, messages: [{ role: 'user', content: PHOTO_PROMPT, images: [b64] }], options: { temperature: 0.2 } }),
+      body: JSON.stringify({ model, stream: false,
+        messages: [input.b64 ? { role: 'user', content: PHOTO_PROMPT, images: [input.b64] } : { role: 'user', content: input.prompt + '\n\n' + input.text }],
+        options: input.b64 ? { temperature: 0.2 } : { temperature: 0.2, num_ctx: Math.min(32768, Math.max(4096, Math.ceil(input.text.length / 2.5) + 2048)) } }),
     }, signal, `Nie można połączyć się z Ollamą pod ${base}. Sprawdź, czy działa, i ustaw OLLAMA_ORIGINS na adres tej aplikacji (np. https://ksus.github.io). Z telefonu „localhost” nie wskazuje komputera.`);
     const text = d && d.message && d.message.content ? String(d.message.content).trim() : '';
     if (!text) throw new Error('Ollama nie zwróciła tekstu — sprawdź, czy model obsługuje obrazy.');
@@ -3302,7 +3308,7 @@ ${nodes.map(note).join('\n')}
       h('h3', {}, 'Notatka ze zdjęcia'),
       segmented('aiprov2', [['gemini', 'Gemini API'], ['ollama', 'Ollama (lokalnie)']], aiCfg.provider, (v) => { aiCfg.provider = v; aiSave(); show(); }),
       gBox, oBox,
-      h('p', { class: 'hint' }, 'Użycie: Menu (⋯) → Notatka ze zdjęcia.'));
+      h('p', { class: 'hint' }, 'Użycie: Menu (⋯) → Notatka ze zdjęcia albo Notatka z tekstu (AI).'));
   }
 
   let photoCtrl = null;
@@ -3342,7 +3348,7 @@ ${nodes.map(note).join('\n')}
       go.disabled = true; setErr(''); status.textContent = 'Przetwarzanie zdjęcia… (może potrwać do minuty)';
       try {
         const b64 = await photoToJpeg(file);
-        const raw = aiCfg.provider === 'ollama' ? await askOllama(b64, ctrl.signal) : await askGemini(b64, ctrl.signal, (m) => { status.textContent = m; });
+        const raw = aiCfg.provider === 'ollama' ? await askOllama({ b64 }, ctrl.signal) : await askGemini({ b64 }, ctrl.signal, (m) => { status.textContent = m; });
         const md = cleanAiMd(raw);
         if (!md) throw new Error('Model zwrócił pustą odpowiedź.');
         dlg.close();
@@ -3367,6 +3373,105 @@ ${nodes.map(note).join('\n')}
         h('button', { class: 'btn', type: 'button', onclick: () => pick(false) }, icon('upload'), 'Wybierz z galerii')),
       prev, status,
       h('p', { class: 'hint' }, 'Tekst ze zdjęcia zostanie zamieniony na notatkę (# tytuł, ## części, lista); długie treści są skracane do najważniejszych punktów. Przed importem zobaczysz podgląd do poprawy.'),
+      h('div', { class: 'btn-row', style: 'margin-top:.5rem' },
+        h('button', { class: 'btn', type: 'button', onclick: () => dlg.close() }, 'Anuluj'),
+        go)));
+    dlg.showModal();
+  }
+
+  /* ================= Notatka z tekstu (AI) =================
+     Menu → „Notatka z tekstu (AI)”: wklejony tekst albo wczytany plik tekstowy (.txt, .md) jest skracany przez wybranego dostawcę AI
+     do notatki w .md zgodnym z markmap. Wynik trafia do okna podglądu (poprawki → Importuj), jak przy zdjęciu. */
+  const TEXT_MAX = 300000;                       // znaków; więcej odrzucamy (limity modeli i pamięć telefonu)
+  const TEXT_LEVELS = { short: 'ok. 10–15 linii', mid: 'ok. 25–40 linii', long: 'ok. 50–80 linii' };
+  const textPrompt = (level) => [
+    'Poniżej jest tekst. Zrób z niego zwięzłą notatkę w formacie Markdown zgodnym z markmap.',
+    '',
+    'Zasady:',
+    '- Zwróć WYŁĄCZNIE Markdown: bez wstępu, komentarzy, podsumowań i bloków kodu.',
+    '- Pierwsza linia to "# Tytuł" (krótki tytuł oddający temat; jeśli tekst ma tytuł, użyj go).',
+    '- Główne części to nagłówki "## ...".',
+    '- Szczegóły to lista "- ..."; kolejne poziomy wcinaj dwiema spacjami ("  - ...").',
+    '- Maksymalnie 4 poziomy. Jedna myśl w jednej linii, krótkie hasła zamiast pełnych zdań.',
+    `- Skracaj: zachowaj najważniejsze myśli, tezy, definicje, liczby, daty, imiona i odwołania biblijne (np. J 3,16); pomiń powtórzenia, przykłady i dygresje. Docelowa długość notatki: ${TEXT_LEVELS[level] || TEXT_LEVELS.mid}.`,
+    '- Nie dodawaj własnych myśli ani informacji, których nie ma w tekście. Nie zmieniaj języka tekstu.',
+    '- Znaku # używaj tylko w nagłówkach. Bez tabel, linków, obrazków i linii poziomych. Dozwolone jest tylko **pogrubienie** kluczowych pojęć.',
+    '',
+    'TEKST:',
+  ].join('\n');
+
+  function openTextDialog() {
+    let dlg = document.getElementById('textDlg');
+    if (!dlg) {
+      dlg = h('dialog', { id: 'textDlg', class: 'sheet', 'aria-label': 'Notatka z tekstu' });
+      dlg.addEventListener('click', (e) => { if (e.target === dlg) dlg.close(); });
+      dlg.addEventListener('close', () => { if (photoCtrl) photoCtrl.abort(); });
+      document.body.append(dlg);
+    }
+    let level = 'mid';
+    const status = h('p', { class: 'hint', role: 'status', 'aria-live': 'polite' });
+    const setErr = (m) => { status.textContent = m || ''; status.style.color = m ? 'var(--danger)' : ''; };
+    const ta = h('textarea', { rows: '9', spellcheck: 'false', autocomplete: 'off', placeholder: 'Wklej tekst albo wczytaj plik .txt / .md…' });
+    const count = h('p', { class: 'hint', style: 'margin:.3rem 0 0' });
+    const go = h('button', { class: 'btn primary', type: 'button', disabled: true }, icon('check'), 'Skróć do notatki');
+    const refresh = () => {
+      const n = ta.value.trim().length;
+      count.textContent = n ? `${n.toLocaleString('pl-PL')} znaków (ok. ${Math.max(1, Math.round(ta.value.trim().split(/\s+/).length))} słów)` : '';
+      go.disabled = !n;
+    };
+    ta.addEventListener('input', () => { setErr(''); refresh(); });
+
+    const loadFile = () => {
+      const inp = h('input', { type: 'file', accept: '.txt,.md,.markdown,.text,.csv,text/plain,text/markdown', hidden: true });
+      inp.addEventListener('change', async () => {
+        const f = inp.files && inp.files[0]; inp.remove();
+        if (!f) return;
+        if (f.size > 2 * 1024 * 1024) { setErr('Plik jest za duży (limit 2 MB tekstu).'); return; }
+        try { ta.value = await (f.text ? f.text() : new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = rej; r.readAsText(f); })); setErr(''); status.textContent = f.name; refresh(); }
+        catch (e) { setErr('Nie udało się odczytać pliku.'); }
+      });
+      dlg.append(inp); inp.click();
+    };
+
+    go.addEventListener('click', async () => {
+      const text = ta.value.trim();
+      if (!text) return;
+      if (text.length > TEXT_MAX) { setErr(`Tekst jest za długi (${text.length.toLocaleString('pl-PL')} znaków, limit ${TEXT_MAX.toLocaleString('pl-PL')}). Podziel go na części.`); return; }
+      photoCtrl = new AbortController();
+      const ctrl = photoCtrl, input = { text, prompt: textPrompt(level) };
+      go.disabled = true; setErr(''); status.textContent = 'Skracanie tekstu… (może potrwać do minuty)';
+      try {
+        const raw = aiCfg.provider === 'ollama' ? await askOllama(input, ctrl.signal) : await askGemini(input, ctrl.signal, (m) => { status.textContent = m; });
+        const md = cleanAiMd(raw);
+        if (!md) throw new Error('Model zwrócił pustą odpowiedź.');
+        dlg.close();
+        openPasteDialog(md, 'Skrócona notatka z tekstu — sprawdź, popraw i zatwierdź import.', 'z tekstu');
+      } catch (e) {
+        if (e && e.name === 'AbortError') return;
+        setErr(e && e.message ? e.message : 'Nie udało się skrócić tekstu.');
+      } finally { go.disabled = !ta.value.trim(); }
+    });
+
+    dlg.replaceChildren(h('div', { class: 'sheet-inner' },
+      h('div', { class: 'sheet-head' },
+        h('h2', {}, 'Notatka z tekstu (AI)'),
+        h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Zamknij', onclick: () => dlg.close() }, icon('x'))),
+      h('div', { class: 'section' },
+        h('h3', {}, 'Dostawca'),
+        segmented('aiprov3', [['gemini', 'Gemini API'], ['ollama', 'Ollama (lokalnie)']], aiCfg.provider,
+          (v) => { aiCfg.provider = v; aiSave(); }),
+        h('p', { class: 'hint' }, 'Klucz API, model i adres Ollamy: ', h('a', { href: '#', class: 'ext-link', onclick: (e) => { e.preventDefault(); dlg.close(); settingsGroup = 'ai'; openSettings(); } }, 'Ustawienia → Zdjęcia i AI'), '.')),
+      h('div', { class: 'section' },
+        h('h3', {}, 'Długość notatki'),
+        segmented('textlvl', [['short', 'Krótka'], ['mid', 'Średnia'], ['long', 'Dłuższa']], level, (v) => { level = v; })),
+      h('div', { class: 'two pair', style: 'margin-top:.6rem' },
+        h('button', { class: 'btn', type: 'button', onclick: async () => {
+          const t = await readClipboardText();
+          if (t.trim()) { ta.value = t; setErr(''); refresh(); } else toast('Nie udało się odczytać schowka — wklej ręcznie w pole.', { duration: 5000 });
+        } }, icon('copy'), 'Wklej ze schowka'),
+        h('button', { class: 'btn', type: 'button', onclick: loadFile }, icon('upload'), 'Wczytaj plik')),
+      h('div', { style: 'margin-top:.5rem' }, ta, count),
+      status,
       h('div', { class: 'btn-row', style: 'margin-top:.5rem' },
         h('button', { class: 'btn', type: 'button', onclick: () => dlg.close() }, 'Anuluj'),
         go)));
@@ -3723,6 +3828,7 @@ ${nodes.map(note).join('\n')}
       item('pulpit', 'Nowe kazanie', newSermon),
       item('upload', 'Wklej ze schowka (.md)', pasteFromClipboard),
       item('camera', 'Notatka ze zdjęcia', openPhotoDialog),
+      item('file', 'Notatka z tekstu (AI)', openTextDialog),
       item('map', 'Podgląd mapy myśli', openMapView),
       item('tag', 'Tagi i grupy', openTagsDialog),
       h('hr', {}),

@@ -120,6 +120,10 @@ Menu (⋯) → **Notatka ze zdjęcia**: robisz zdjęcie (albo wybierasz z galeri
 - Klucz i ustawienia dostawcy są w osobnym kluczu `localStorage` (`drzewko.ai.v1`) tej przeglądarki — nie trafiają do eksportu `.md`, kopii lokalnych ani Dropboxa. Nie wpisuj klucza do kodu, bo repozytorium jest publiczne.
 - Zdjęcie jest przed wysłaniem zmniejszane (dłuższy bok do 1800 px, JPEG). Prompt jest w stałej `PHOTO_PROMPT` w `app.js`.
 
+## Notatka z tekstu (AI)
+
+Menu (⋯) → **Notatka z tekstu (AI)**: wklejasz tekst (albo wczytujesz plik `.txt` / `.md`, do 2 MB), wybierasz długość notatki (krótka ok. 10–15 linii, średnia 25–40, dłuższa 50–80) i **Skróć do notatki**. Ten sam dostawca i klucz co przy zdjęciu (Ustawienia → *Zdjęcia i AI*). Model zwraca `.md` zgodny z markmap (`# tytuł`, `## części`, lista), który trafia do okna podglądu — poprawiasz i zatwierdzasz **Importuj** („Cofnij” działa jak zawsze). Limit tekstu: 300 000 znaków. Dla Ollamy aplikacja ustawia większe okno kontekstu (`num_ctx`, do 32 768 tokenów) proporcjonalnie do długości tekstu; przy bardzo długich tekstach potrzeba więcej pamięci.
+
 ## Wersety biblijne (offline)
 
 W notatce wpisz `@` i namiar, np. `@J 3,16`, `@Ps 23,1-3`, `@1 Kor 13,4-7`, `@Rz 8,28.30` albo `@Ps 23` (cały rozdział).
