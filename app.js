@@ -71,6 +71,7 @@
     outdent: '<path d="M20 4v16M15 12H4M9 7l-5 5 5 5"/>',
     download: '<path d="M12 4v11M7 10l5 5 5-5M5 20h14"/>',
     upload: '<path d="M12 16V5M7 10l5-5 5 5M5 20h14"/>',
+    camera: '<path d="M4 8h3l2-3h6l2 3h3a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1z"/><circle cx="12" cy="13.5" r="3.5"/>',
     pulpit: '<path d="M4 4h16v10H4z"/><path d="M12 14v6M8 20h8"/>',
     play: '<path d="M7 4.5v15l12-7.5z"/>',
     pause: '<path d="M8 5v14M16 5v14"/>',
@@ -3066,11 +3067,11 @@ ${nodes.map(note).join('\n')}
   /* ================= Import ze schowka =================
      Wklejony tekst .md (nagłówki #, listy -, wcięcia) pokazuje się w oknie podglądu do poprawy; po „Importuj” trafia na koniec jako nowe notatki — bez pytania o zastąpienie; „Cofnij” przywraca stan.
      Lista bez nagłówka # daje osobną notatkę z każdego elementu najwyższego poziomu (żeby była jedna, zacznij od linii „# Tytuł”). */
-  function importPasted(text) {
+  function importPasted(text, src = 'ze schowka') {
     const imported = parseMarkdown(text), n = countNodes(imported);
     if (!n) return false;
     if (isArch()) setView('main');
-    destructive(`Zaimportowano ${n} ${n === 1 ? 'wpis' : 'wpisów'} ze schowka`, () => {
+    destructive(`Zaimportowano ${n} ${n === 1 ? 'wpis' : 'wpisów'} ${src}`, () => {
       state.roots = [...state.roots, ...imported];
       state.targetId = null;
     });
@@ -3090,7 +3091,7 @@ ${nodes.map(note).join('\n')}
       : 'Schowek jest pusty albo przeglądarka nie dała do niego dostępu. Wklej tekst w pole poniżej (przytrzymaj → Wklej).');
   }
 
-  function openPasteDialog(text, msg) {
+  function openPasteDialog(text, msg, src) {
     let dlg = document.getElementById('pasteDlg');
     if (!dlg) {
       dlg = h('dialog', { id: 'pasteDlg', class: 'sheet', 'aria-label': 'Import z tekstu' });
@@ -3110,7 +3111,7 @@ ${nodes.map(note).join('\n')}
     go.addEventListener('click', () => {
       const v = ta.value;
       if (!countNodes(parseMarkdown(v))) return;
-      dlg.close(); importPasted(v);
+      dlg.close(); importPasted(v, src);
     });
     dlg.replaceChildren(h('div', { class: 'sheet-inner' },
       h('div', { class: 'sheet-head' },
@@ -3131,6 +3132,198 @@ ${nodes.map(note).join('\n')}
     refresh();
     dlg.showModal();
     if (!ta.value) ta.focus();
+  }
+
+  /* ================= Notatka ze zdjęcia =================
+     Menu → „Notatka ze zdjęcia”: zdjęcie (aparat lub galeria) jest zmniejszane i wysyłane do wybranego dostawcy AI,
+     który zwraca notatkę w .md zgodnym z markmap (# tytuł, ## części, lista z wcięciami; długie treści skraca).
+     Wynik trafia do tego samego okna podglądu co „Wklej ze schowka”, więc przed importem można go poprawić.
+     Dostawcy: Gemini API (klucz użytkownika) lub Ollama na komputerze (model wizyjny, adres lokalny).
+     Ustawienia (w tym klucz API) są w osobnym kluczu localStorage — nie wchodzą do eksportu .md, kopii ani Dropboxa. */
+  const AI_KEY = 'drzewko.ai.v1';
+  const AI_DEFAULT = { provider: 'gemini', gKey: '', gModel: 'gemini-flash-latest', oUrl: 'http://localhost:11434', oModel: 'qwen2.5vl' };
+  const aiCfg = { ...AI_DEFAULT };
+  try { Object.assign(aiCfg, JSON.parse(localStorage.getItem(AI_KEY) || '{}')); } catch (e) { /* ignoruj */ }
+  if (!['gemini', 'ollama'].includes(aiCfg.provider)) aiCfg.provider = 'gemini';
+  const aiSave = () => { try { localStorage.setItem(AI_KEY, JSON.stringify(aiCfg)); } catch (e) { /* ignoruj */ } };
+
+  const PHOTO_PROMPT = [
+    'Na zdjęciu jest tekst (drukowany lub odręczny, zwykle po polsku). Przepisz jego treść i zamień na notatkę w formacie Markdown zgodnym z markmap.',
+    '',
+    'Zasady:',
+    '- Zwróć WYŁĄCZNIE Markdown: bez wstępu, komentarzy, podsumowań i bloków kodu.',
+    '- Pierwsza linia to "# Tytuł" (krótki tytuł oddający temat; jeśli na zdjęciu jest nagłówek, użyj go).',
+    '- Główne części to nagłówki "## ...".',
+    '- Szczegóły to lista "- ..."; kolejne poziomy wcinaj dwiema spacjami ("  - ...").',
+    '- Maksymalnie 4 poziomy. Jedna myśl w jednej linii, krótkie hasła zamiast pełnych zdań.',
+    '- Jeśli treści jest dużo, skracaj ją: zachowaj najważniejsze myśli, tezy, definicje, liczby, daty, imiona i odwołania biblijne (np. J 3,16), pomiń powtórzenia, dygresje i dopowiedzenia.',
+    '- Jeśli treści jest mało, przepisz ją wiernie, niczego nie dodając od siebie.',
+    '- Nie zmieniaj języka tekstu. Nie zgaduj nieczytelnych fragmentów: pomiń je albo wpisz "[nieczytelne]".',
+    '- Znaku # używaj tylko w nagłówkach. Bez tabel, linków, obrazków i linii poziomych. Dozwolone jest tylko **pogrubienie** kluczowych pojęć.',
+    '- Jeśli na zdjęciu nie ma tekstu, zwróć jedną linię: "# Brak tekstu".',
+  ].join('\n');
+
+  // Porządkuje odpowiedź modelu: usuwa „myślenie”, ogrodzenia ``` i linie poziome, tabulatory zamienia na wcięcia.
+  function cleanAiMd(t) {
+    let s = String(t || '').replace(/\r\n?/g, '\n').replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
+    s = s.replace(/^```[a-z]*[ \t]*\n/i, '').replace(/\n```[ \t]*$/, '');
+    return s.split('\n')
+      .filter((l) => !/^\s*(-{3,}|\*{3,}|_{3,}|```.*)\s*$/.test(l))
+      .map((l) => l.replace(/\t/g, '  ').replace(/\s+$/, ''))
+      .join('\n').replace(/\n{3,}/g, '\n\n').trim();
+  }
+
+  // Zdjęcie → JPEG (z uwzględnieniem obrotu EXIF), dłuższy bok max 1800 px — mniej danych, szybciej i taniej.
+  async function photoToJpeg(file, maxSide = 1800) {
+    let bmp;
+    try { bmp = await createImageBitmap(file, { imageOrientation: 'from-image' }); }
+    catch (e) {
+      bmp = await new Promise((res, rej) => {
+        const u = URL.createObjectURL(file), im = new Image();
+        im.onload = () => { URL.revokeObjectURL(u); res(im); };
+        im.onerror = () => { URL.revokeObjectURL(u); rej(new Error('Nie udało się odczytać obrazu (spróbuj JPG lub PNG).')); };
+        im.src = u;
+      });
+    }
+    const w0 = bmp.width || bmp.naturalWidth, h0 = bmp.height || bmp.naturalHeight, k = Math.min(1, maxSide / Math.max(w0, h0));
+    const cv = document.createElement('canvas');
+    cv.width = Math.max(1, Math.round(w0 * k)); cv.height = Math.max(1, Math.round(h0 * k));
+    const ctx = cv.getContext('2d');
+    ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, cv.width, cv.height);
+    ctx.drawImage(bmp, 0, 0, cv.width, cv.height);
+    if (bmp.close) bmp.close();
+    const url = cv.toDataURL('image/jpeg', 0.85);
+    return url.slice(url.indexOf(',') + 1);
+  }
+
+  async function aiFetchJson(url, init, signal, netMsg) {
+    let r;
+    try { r = await fetch(url, { ...init, signal }); }
+    catch (e) { if (e && e.name === 'AbortError') throw e; throw new Error(netMsg); }
+    let data = null; try { data = await r.json(); } catch (e) { /* brak JSON */ }
+    if (!r.ok) {
+      const m = data && data.error ? (data.error.message || data.error) : '';
+      throw new Error(typeof m === 'string' && m ? m : 'Błąd HTTP ' + r.status);
+    }
+    return data;
+  }
+
+  async function askGemini(b64, signal) {
+    const key = aiCfg.gKey.trim();
+    if (!key) throw new Error('Wpisz klucz API Gemini (utworzysz go na aistudio.google.com/apikey).');
+    const model = (aiCfg.gModel.trim() || AI_DEFAULT.gModel).replace(/^models\//, '');
+    const d = await aiFetchJson(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
+      body: JSON.stringify({
+        contents: [{ parts: [{ text: PHOTO_PROMPT }, { inline_data: { mime_type: 'image/jpeg', data: b64 } }] }],
+        generationConfig: { temperature: 0.2, maxOutputTokens: 8192 },
+      }),
+    }, signal, 'Nie udało się połączyć z Gemini API. Sprawdź internet.');
+    const parts = d && d.candidates && d.candidates[0] && d.candidates[0].content && d.candidates[0].content.parts;
+    const text = (parts || []).map((p) => p.text || '').join('').trim();
+    if (!text) {
+      const why = d && d.promptFeedback && d.promptFeedback.blockReason;
+      throw new Error(why ? `Gemini odrzucił zdjęcie (${why}).` : 'Gemini nie zwrócił tekstu — spróbuj ponownie lub zmień model.');
+    }
+    return text;
+  }
+
+  async function askOllama(b64, signal) {
+    const base = (aiCfg.oUrl.trim() || AI_DEFAULT.oUrl).replace(/\/+$/, '');
+    const model = aiCfg.oModel.trim() || AI_DEFAULT.oModel;
+    const d = await aiFetchJson(base + '/api/chat', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ model, stream: false, messages: [{ role: 'user', content: PHOTO_PROMPT, images: [b64] }], options: { temperature: 0.2 } }),
+    }, signal, `Nie można połączyć się z Ollamą pod ${base}. Sprawdź, czy działa, i ustaw OLLAMA_ORIGINS na adres tej aplikacji (np. https://ksus.github.io). Z telefonu „localhost” nie wskazuje komputera.`);
+    const text = d && d.message && d.message.content ? String(d.message.content).trim() : '';
+    if (!text) throw new Error('Ollama nie zwróciła tekstu — sprawdź, czy model obsługuje obrazy.');
+    return text;
+  }
+
+  let photoCtrl = null;
+  function openPhotoDialog() {
+    let dlg = document.getElementById('photoDlg');
+    if (!dlg) {
+      dlg = h('dialog', { id: 'photoDlg', class: 'sheet', 'aria-label': 'Notatka ze zdjęcia' });
+      dlg.addEventListener('click', (e) => { if (e.target === dlg) dlg.close(); });
+      dlg.addEventListener('close', () => { if (photoCtrl) photoCtrl.abort(); });
+      document.body.append(dlg);
+    }
+    let file = null, previewUrl = '';
+    const status = h('p', { class: 'hint', role: 'status', 'aria-live': 'polite' });
+    const prev = h('img', { class: 'photo-prev', alt: 'Podgląd zdjęcia', hidden: true });
+    const go = h('button', { class: 'btn primary', type: 'button', disabled: true }, icon('check'), 'Przetwórz');
+    const setErr = (m) => { status.textContent = m || ''; status.style.color = m ? 'var(--danger)' : ''; };
+
+    const pick = (capture) => {
+      const inp = h('input', { type: 'file', accept: 'image/*', capture: capture ? 'environment' : null, hidden: true });
+      inp.addEventListener('change', () => {
+        const f = inp.files && inp.files[0]; inp.remove();
+        if (!f) return;
+        file = f;
+        if (previewUrl) URL.revokeObjectURL(previewUrl);
+        previewUrl = URL.createObjectURL(f);
+        prev.src = previewUrl; prev.hidden = false;
+        go.disabled = false; setErr('');
+        status.textContent = f.name || 'Wybrano zdjęcie.';
+      });
+      dlg.append(inp); inp.click();
+    };
+
+    const field = (label, key, type, ph) => h('label', { class: 'field' },
+      h('span', { class: 'lbl' }, label),
+      h('input', { type, value: aiCfg[key], placeholder: ph || '', autocomplete: 'off', spellcheck: 'false', autocapitalize: 'off',
+        oninput: (e) => { aiCfg[key] = e.target.value; aiSave(); } }));
+
+    const gBox = h('div', {},
+      field('Klucz API Gemini', 'gKey', 'password', 'AIza…'),
+      field('Model', 'gModel', 'text', AI_DEFAULT.gModel),
+      h('p', { class: 'hint' }, 'Zdjęcie jest wysyłane do Google. Klucz zostaje tylko w tej przeglądarce (nie trafia do eksportu ani kopii zapasowych). Darmowy klucz: aistudio.google.com/apikey.'));
+    const oBox = h('div', {},
+      field('Adres Ollamy', 'oUrl', 'text', AI_DEFAULT.oUrl),
+      field('Model wizyjny', 'oModel', 'text', AI_DEFAULT.oModel),
+      h('p', { class: 'hint' }, 'Zdjęcie nie opuszcza komputera. Wymaga Ollamy z modelem obsługującym obrazy (np. „ollama pull qwen2.5vl”) oraz zmiennej OLLAMA_ORIGINS z adresem aplikacji. Działa tylko na komputerze, na którym stoi Ollama.'));
+    const showProv = () => { gBox.hidden = aiCfg.provider !== 'gemini'; oBox.hidden = aiCfg.provider !== 'ollama'; };
+
+    go.addEventListener('click', async () => {
+      if (!file) return;
+      photoCtrl = new AbortController();
+      const ctrl = photoCtrl;
+      go.disabled = true; setErr(''); status.textContent = 'Przetwarzanie zdjęcia… (może potrwać do minuty)';
+      try {
+        const b64 = await photoToJpeg(file);
+        const raw = aiCfg.provider === 'ollama' ? await askOllama(b64, ctrl.signal) : await askGemini(b64, ctrl.signal);
+        const md = cleanAiMd(raw);
+        if (!md) throw new Error('Model zwrócił pustą odpowiedź.');
+        dlg.close();
+        openPasteDialog(md, 'Notatka rozpoznana ze zdjęcia — sprawdź, popraw i zatwierdź import.', 'ze zdjęcia');
+      } catch (e) {
+        if (e && e.name === 'AbortError') return;
+        setErr(e && e.message ? e.message : 'Nie udało się przetworzyć zdjęcia.');
+      } finally { go.disabled = !file; }
+    });
+
+    dlg.replaceChildren(h('div', { class: 'sheet-inner' },
+      h('div', { class: 'sheet-head' },
+        h('h2', {}, 'Notatka ze zdjęcia'),
+        h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Zamknij', onclick: () => dlg.close() }, icon('x'))),
+      h('div', { class: 'section' },
+        h('h3', {}, 'Dostawca'),
+        segmented('aiprov', [['gemini', 'Gemini API'], ['ollama', 'Ollama (lokalnie)']], aiCfg.provider,
+          (v) => { aiCfg.provider = v; aiSave(); showProv(); })),
+      gBox, oBox,
+      h('div', { class: 'two pair', style: 'margin-top:.6rem' },
+        h('button', { class: 'btn', type: 'button', onclick: () => pick(true) }, icon('camera'), 'Zrób zdjęcie'),
+        h('button', { class: 'btn', type: 'button', onclick: () => pick(false) }, icon('upload'), 'Wybierz z galerii')),
+      prev, status,
+      h('p', { class: 'hint' }, 'Tekst ze zdjęcia zostanie zamieniony na notatkę (# tytuł, ## części, lista); długie treści są skracane do najważniejszych punktów. Przed importem zobaczysz podgląd do poprawy.'),
+      h('div', { class: 'btn-row', style: 'margin-top:.5rem' },
+        h('button', { class: 'btn', type: 'button', onclick: () => dlg.close() }, 'Anuluj'),
+        go)));
+    showProv();
+    dlg.showModal();
   }
 
   /* ================= Tryb kazalnicy =================
@@ -3482,6 +3675,7 @@ ${nodes.map(note).join('\n')}
       item('book', 'Studium Biblii (3xZ)', openStudies),
       item('pulpit', 'Nowe kazanie', newSermon),
       item('upload', 'Wklej ze schowka (.md)', pasteFromClipboard),
+      item('camera', 'Notatka ze zdjęcia', openPhotoDialog),
       item('map', 'Podgląd mapy myśli', openMapView),
       item('tag', 'Tagi i grupy', openTagsDialog),
       h('hr', {}),

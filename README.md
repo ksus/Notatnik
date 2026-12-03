@@ -110,6 +110,15 @@ Treść jest zawsze zwykłym tekstem (nigdy HTML). Po obsłudze adres jest czysz
 Skróty pod długim przytrzymaniem ikony: *Nowa notatka*, *Skrzynka*, *Szukaj* (`./?action=new|inbox|search`).
 Uwaga: po zmianie manifestu Android może odświeżyć zainstalowaną aplikację z opóźnieniem; jeśli „MindNotes” nie widać w arkuszu udostępniania, odinstaluj i zainstaluj aplikację ponownie. iOS (Safari) nie obsługuje share target.
 
+## Notatka ze zdjęcia (AI)
+
+Menu (⋯) → **Notatka ze zdjęcia**: robisz zdjęcie (albo wybierasz z galerii), a model AI zamienia je na notatkę w formacie `.md` zgodnym z markmap (`# tytuł`, `## części`, lista z wcięciami). Gdy treści jest dużo, prompt każe zostawić tylko najważniejsze myśli, liczby, daty i odwołania biblijne. Wynik pokazuje się w oknie podglądu (to samo co „Wklej ze schowka”) — poprawiasz go i zatwierdzasz **Importuj**; „Cofnij” przywraca stan sprzed importu.
+
+- **Gemini API** (działa też na telefonie): wpisz klucz z <https://aistudio.google.com/apikey> (model domyślnie `gemini-flash-latest`, do zmiany). Zdjęcie jest wysyłane do Google.
+- **Ollama** (tylko komputer, prywatnie): adres `http://localhost:11434` i model wizyjny, np. `ollama pull qwen2.5vl`. Ollama musi zezwolić na adres aplikacji: zmienna środowiskowa `OLLAMA_ORIGINS` (np. `https://ksus.github.io`). Zdjęcie nie opuszcza komputera. Z telefonu `localhost` nie wskazuje komputera, a Safari blokuje takie połączenia.
+- Klucz i ustawienia dostawcy są w osobnym kluczu `localStorage` (`drzewko.ai.v1`) tej przeglądarki — nie trafiają do eksportu `.md`, kopii lokalnych ani Dropboxa. Nie wpisuj klucza do kodu, bo repozytorium jest publiczne.
+- Zdjęcie jest przed wysłaniem zmniejszane (dłuższy bok do 1800 px, JPEG). Prompt jest w stałej `PHOTO_PROMPT` w `app.js`.
+
 ## Wersety biblijne (offline)
 
 W notatce wpisz `@` i namiar, np. `@J 3,16`, `@Ps 23,1-3`, `@1 Kor 13,4-7`, `@Rz 8,28.30` albo `@Ps 23` (cały rozdział).
