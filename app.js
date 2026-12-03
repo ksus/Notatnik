@@ -44,6 +44,7 @@
 
   const ICONS = {
     plus: '<path d="M12 5v14M5 12h14"/>',
+    check: '<path d="m5 12 5 5 9-10"/>',
     x: '<path d="M18 6 6 18M6 6l12 12"/>',
     open: '<path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/>',
     more: '<circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/>',
@@ -718,10 +719,13 @@
   // Grupy na ekranie głównym: „Notatki” (wszystko bez tagu grupy, zawsze pierwsza) + lista grup zdefiniowanych tagami.
   // Dwie grupy są wbudowane (kazanie, studium) — na tych tagach opiera się kazalnica i studium 3xZ.
   const BUILTIN_GROUPS = [
-    { key: 'sermons', name: 'Kazania', tag: 'kazanie', builtin: true },
-    { key: 'studies', name: 'Studia Biblii', tag: 'studium', builtin: true },
+    { key: 'sermons', name: 'Kazania', tag: 'kazanie', color: 'amber', builtin: true },
+    { key: 'studies', name: 'Studia Biblii', tag: 'studium', color: 'green', builtin: true },
   ];
   const groups = () => state.settings.groups || [];
+  // paleta kolorów grup (wartości w style.css: [data-c=…], osobno dla jasnego i ciemnego motywu); '' = bez koloru
+  const GROUP_COLORS = [['amber', 'Bursztyn'], ['blue', 'Niebieski'], ['green', 'Zielony'], ['red', 'Czerwony'], ['purple', 'Fiolet'], ['teal', 'Morski'], ['pink', 'Róż'], ['gray', 'Grafit']];
+  const groupColor = (key) => (groups().find((g) => g.key === key) || {}).color || '';
   function sanitizeGroups(raw) {
     const out = [];
     for (const g of Array.isArray(raw) ? raw : []) {
@@ -730,7 +734,8 @@
       const tag = b ? b.tag : cleanTag(g.tag || '');
       const key = String(g.key || '').slice(0, 24);
       if (!tag || !key || key === 'notes' || out.some((x) => x.key === key || x.tag === tag)) continue;
-      out.push({ key, tag, name: String(g.name || '').trim().slice(0, 40) || (b ? b.name : tag), ...(b ? { builtin: true } : { collapsed: g.collapsed === true }) });
+      const color = GROUP_COLORS.some((c) => c[0] === g.color) ? g.color : (g.color === '' ? '' : (b ? b.color : ''));
+      out.push({ key, tag, name: String(g.name || '').trim().slice(0, 40) || (b ? b.name : tag), color, ...(b ? { builtin: true } : { collapsed: g.collapsed === true }) });
     }
     for (const b of BUILTIN_GROUPS) if (!out.some((x) => x.key === b.key)) out.splice(Math.min(out.length, BUILTIN_GROUPS.indexOf(b)), 0, { ...b });
     return out;
@@ -955,7 +960,7 @@
       const head = h('button', { class: 'group-head' + (open ? ' open' : ''), type: 'button', 'aria-expanded': String(open),
         onclick: () => { setGroupCollapsed(key, open); saveSettings(); render(); } },
         icon('chev'), h('span', {}, title), h('span', { class: 'group-count' }, String(items.length)));
-      const sec = h('section', { class: 'group' }, head);
+      const sec = h('section', { class: 'group', 'data-c': groupColor(key) || null }, head);
       if (open) { const ul = build(items, 0, false); ul.dataset.group = key; sec.append(ul); }
       wrap.append(sec);
     }
@@ -2140,7 +2145,8 @@
     const tag = cleanTag(rawTag);
     if (!tag) { toast('Wpisz nazwę tagu (litery, cyfry, - lub _).'); return false; }
     if (groups().some((g) => g.tag === tag)) { toast(`Grupa z tagiem #${tag} już istnieje.`); return false; }
-    state.settings.groups = sanitizeGroups([...groups(), { key: 'g' + uid().slice(0, 8), tag, name: tag.charAt(0).toUpperCase() + tag.slice(1).replace(/[-_]+/g, ' ') }]);
+    state.settings.groups = sanitizeGroups([...groups(), { key: 'g' + uid().slice(0, 8), tag, name: tag.charAt(0).toUpperCase() + tag.slice(1).replace(/[-_]+/g, ' '),
+      color: (GROUP_COLORS.find((c) => !groups().some((g) => g.color === c[0])) || GROUP_COLORS[0])[0] }]);
     saveSettings(); render(); renderTagsDialog();
     return true;
   }
@@ -2161,27 +2167,37 @@
     if (!dlg) {
       dlg = h('dialog', { id: 'tagsDlg', class: 'sheet', 'aria-label': 'Tagi i grupy' });
       dlg.addEventListener('click', (e) => { if (e.target === dlg) dlg.close(); });
-      dlg.addEventListener('close', () => { tgEdit = null; });
+      dlg.addEventListener('close', () => { tgEdit = null; tgColorFor = null; });
       document.body.append(dlg);
     }
-    tgEdit = null;
+    tgEdit = null; tgColorFor = null;
     renderTagsDialog();
     dlg.showModal();
   }
 
+  let tgColorFor = null;   // grupa, której paleta kolorów jest otwarta
   function renderTagsDialog() {
     const dlg = document.getElementById('tagsDlg'); if (!dlg) return;
     const prev = dlg.querySelector('.tg-body'), top = prev ? prev.scrollTop : 0;
     const gs = groups(), tags = allTags(state.roots);
+    if (tgColorFor && !gs.some((g) => g.key === tgColorFor)) tgColorFor = null;
     const locked = (t) => BUILTIN_GROUPS.some((b) => b.tag === t);
 
-    const groupRow = (g, i) => h('div', { class: 'tg-row' },
+    const setColor = (g, c) => { g.color = c; tgColorFor = null; saveSettings(); render(); renderTagsDialog(); };
+    const groupRow = (g, i) => h('div', { class: 'tg-grp' }, h('div', { class: 'tg-row' },
+      h('button', { class: 'tg-dot-btn', type: 'button', 'aria-label': `Kolor grupy ${g.name}`, 'aria-expanded': String(tgColorFor === g.key),
+        onclick: () => { tgColorFor = tgColorFor === g.key ? null : g.key; renderTagsDialog(); } },
+        h('span', { class: 'tg-dot', 'data-c': g.color || null })),
       h('input', { class: 'tg-name', type: 'text', value: g.name, maxlength: '40', autocomplete: 'off', 'aria-label': 'Nazwa grupy',
         onchange: (e) => { g.name = e.target.value.trim().slice(0, 40) || g.name; saveSettings(); render(); renderTagsDialog(); } }),
       h('span', { class: 'tg-tag' }, '#' + g.tag),
       h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'W górę', disabled: i === 0, onclick: () => moveGroup(i, -1) }, icon('up')),
       h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'W dół', disabled: i === gs.length - 1, onclick: () => moveGroup(i, 1) }, icon('down')),
-      g.builtin ? h('span', { class: 'tg-lock' }, 'wbudowana') : h('button', { class: 'icon-btn', type: 'button', 'aria-label': `Usuń grupę ${g.name}`, onclick: () => deleteGroup(g) }, icon('trash')));
+      g.builtin ? h('span', { class: 'tg-lock' }, 'wbudowana') : h('button', { class: 'icon-btn', type: 'button', 'aria-label': `Usuń grupę ${g.name}`, onclick: () => deleteGroup(g) }, icon('trash'))),
+      tgColorFor === g.key ? h('div', { class: 'tg-colors', role: 'group', 'aria-label': 'Kolor grupy' },
+        GROUP_COLORS.map(([c, label]) => h('button', { class: 'tg-sw' + (g.color === c ? ' on' : ''), type: 'button', 'data-c': c, 'aria-label': label, 'aria-pressed': String(g.color === c), onclick: () => setColor(g, c) },
+          g.color === c ? icon('check', '1.1em') : null)),
+        h('button', { class: 'btn small', type: 'button', onclick: () => setColor(g, '') }, 'Bez koloru')) : null);
 
     const tagRow = (t) => {
       if (tgEdit === t.tag) {
@@ -2258,8 +2274,8 @@
     };
     nodes.forEach((n) => emit(n, 0));
     while (lines.length && lines[lines.length - 1] === '') lines.pop();
-    const gl = groups().map(({ key, name, tag }) => ({ key, name, tag }));
-    const head = nodes === state.roots && JSON.stringify(gl) !== JSON.stringify(BUILTIN_GROUPS.map(({ key, name, tag }) => ({ key, name, tag })))
+    const gl = groups().map(({ key, name, tag, color }) => ({ key, name, tag, color }));
+    const head = nodes === state.roots && JSON.stringify(gl) !== JSON.stringify(BUILTIN_GROUPS.map(({ key, name, tag, color }) => ({ key, name, tag, color })))
       ? `<!-- mindnotes:groups ${JSON.stringify(gl).replace(/-/g, '\\u002d')} -->\n\n` : '';   // definicje grup (ustawienia nie wchodzą do notatek); „-” zakodowane, żeby nie zamknąć komentarza
     return head + lines.join('\n') + '\n';
   }
