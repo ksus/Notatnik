@@ -58,6 +58,7 @@
     back: '<path d="m15 6-6 6 6 6"/>',
     move: '<path d="M3 12h13M11 6l6 6-6 6M21 4v16"/>',
     copy: '<rect width="12" height="12" x="9" y="9" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/>',
+    tag: '<path d="M20.6 13.4l-7.2 7.2a2 2 0 0 1-2.8 0L3 13V3h10l7.6 7.6a2 2 0 0 1 0 2.8z"/><circle cx="7.5" cy="7.5" r="1"/>',
     archive: '<rect width="20" height="5" x="2" y="3" rx="1"/><path d="M4 8v11a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8"/><path d="M10 12h4"/>',
     unarchive: '<rect width="20" height="5" x="2" y="3" rx="1"/><path d="M4 8v11a2 2 0 0 0 2 2h2"/><path d="M20 8v11a2 2 0 0 1-2 2h-2"/><path d="m9 15 3-3 3 3"/><path d="M12 12v9"/>',
     trash: '<path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/>',
@@ -234,6 +235,7 @@
     state.settings.notesCollapsed = state.settings.notesCollapsed === true;
     state.settings.sermonsCollapsed = state.settings.sermonsCollapsed === true;
     state.settings.shareInstant = state.settings.shareInstant === true;
+    state.settings.groups = sanitizeGroups(state.settings.groups);
     const num = (v, d, lo, hi) => { v = Number(v); return isNaN(v) ? d : Math.min(hi, Math.max(lo, v)); };
     state.settings.pulpitFs = num(state.settings.pulpitFs, 24, 14, 60);
     state.settings.pulpitGoal = num(state.settings.pulpitGoal, 0, 0, 240);
@@ -713,8 +715,37 @@
   const isStudyNode = (n) => n.tags.includes('studium');
   const SERMON_TAG = 'kazanie';
   const isSermonNode = (n) => n.tags.includes(SERMON_TAG);
-  // do której grupy na ekranie głównym należy notatka główna (studium ma pierwszeństwo przed kazaniem)
-  const groupOf = (n) => (isStudyNode(n) ? 'studies' : isSermonNode(n) ? 'sermons' : 'notes');
+  // Grupy na ekranie głównym: „Notatki” (wszystko bez tagu grupy, zawsze pierwsza) + lista grup zdefiniowanych tagami.
+  // Dwie grupy są wbudowane (kazanie, studium) — na tych tagach opiera się kazalnica i studium 3xZ.
+  const BUILTIN_GROUPS = [
+    { key: 'sermons', name: 'Kazania', tag: 'kazanie', builtin: true },
+    { key: 'studies', name: 'Studia Biblii', tag: 'studium', builtin: true },
+  ];
+  const groups = () => state.settings.groups || [];
+  function sanitizeGroups(raw) {
+    const out = [];
+    for (const g of Array.isArray(raw) ? raw : []) {
+      if (!g || typeof g !== 'object') continue;
+      const b = BUILTIN_GROUPS.find((x) => x.key === g.key);
+      const tag = b ? b.tag : cleanTag(g.tag || '');
+      const key = String(g.key || '').slice(0, 24);
+      if (!tag || !key || key === 'notes' || out.some((x) => x.key === key || x.tag === tag)) continue;
+      out.push({ key, tag, name: String(g.name || '').trim().slice(0, 40) || (b ? b.name : tag), ...(b ? { builtin: true } : { collapsed: g.collapsed === true }) });
+    }
+    for (const b of BUILTIN_GROUPS) if (!out.some((x) => x.key === b.key)) out.splice(Math.min(out.length, BUILTIN_GROUPS.indexOf(b)), 0, { ...b });
+    return out;
+  }
+  // notatka należy do pierwszej grupy, której tag jest PIERWSZY na jej liście tagów (kolejność tagów decyduje); brak → „Notatki”
+  const groupOf = (n) => {
+    const gs = groups();
+    for (const t of n.tags) { const g = gs.find((x) => x.tag === t); if (g) return g.key; }
+    return 'notes';
+  };
+  const groupName = (key) => (key === 'notes' ? 'Notatki' : ((groups().find((g) => g.key === key) || {}).name || key));
+  // zwinięcie: grupy wbudowane trzymają stare flagi w ustawieniach, własne — pole collapsed
+  const GROUP_FLAG = { notes: 'notesCollapsed', sermons: 'sermonsCollapsed', studies: 'studiesCollapsed' };
+  const isGroupCollapsed = (key) => { const f = GROUP_FLAG[key]; if (f) return !!state.settings[f]; const g = groups().find((x) => x.key === key); return !!(g && g.collapsed); };
+  const setGroupCollapsed = (key, v) => { const f = GROUP_FLAG[key]; if (f) state.settings[f] = v; else { const g = groups().find((x) => x.key === key); if (g) g.collapsed = v; } };
   const GROUP_LABEL = { notes: 'Notatki', sermons: 'Kazania', studies: 'Studia Biblii' };
   const groupRoots = (ul) => {
     const g = ul && ul.dataset && ul.dataset.group, v = viewRoots();
@@ -799,11 +830,14 @@
   // Operacja z możliwością cofnięcia (toast „Cofnij”)
   function destructive(message, fn, { backup = false } = {}) {
     if (backup) bkSnapshot('przed operacją', { force: true });
-    const before = JSON.stringify(state.roots);
+    const before = JSON.stringify(state.roots), gBefore = JSON.stringify(state.settings.groups);
     fn(); saveNotes(); render();
     toast(message, {
       action: 'Cofnij', duration: 7000,
-      onAction: () => { state.roots = JSON.parse(before); saveNotes(); render(); },
+      onAction: () => {
+        state.roots = JSON.parse(before); state.settings.groups = sanitizeGroups(JSON.parse(gBefore)); saveNotes(); saveSettings(); render();
+        const td = document.getElementById('tagsDlg'); if (td && td.open) renderTagsDialog();
+      },
     });
   }
 
@@ -910,16 +944,16 @@
   // Gdy istnieje tylko jedna niepusta grupa, nagłówka nie pokazujemy.
   function buildGroups(build) {
     const roots = viewRoots();
-    const defs = [['notes', 'notesCollapsed'], ['sermons', 'sermonsCollapsed'], ['studies', 'studiesCollapsed']]
-      .map(([key, flag]) => ({ key, flag, title: GROUP_LABEL[key], items: roots.filter((n) => groupOf(n) === key) }))
+    const defs = [{ key: 'notes' }, ...groups()]
+      .map(({ key }) => ({ key, title: groupName(key), items: roots.filter((n) => groupOf(n) === key) }))
       .filter((g) => g.items.length);
     const wrap = h('div', { class: 'groups' });
     const several = defs.length > 1;
-    for (const { key, flag, title, items } of defs) {
+    for (const { key, title, items } of defs) {
       if (!several) { const ul = build(items, 0, false); ul.dataset.group = key; wrap.append(ul); continue; }
-      const open = !state.settings[flag];
+      const open = !isGroupCollapsed(key);
       const head = h('button', { class: 'group-head' + (open ? ' open' : ''), type: 'button', 'aria-expanded': String(open),
-        onclick: () => { state.settings[flag] = open; saveSettings(); render(); } },
+        onclick: () => { setGroupCollapsed(key, open); saveSettings(); render(); } },
         icon('chev'), h('span', {}, title), h('span', { class: 'group-count' }, String(items.length)));
       const sec = h('section', { class: 'group' }, head);
       if (open) { const ul = build(items, 0, false); ul.dataset.group = key; sec.append(ul); }
@@ -1811,13 +1845,10 @@
         h('button', { class: 'btn fav-toggle' + (node.fav ? ' on' : ''), type: 'button', 'aria-pressed': String(!!node.fav),
           onclick: act((id) => { const l = locate(id); if (l) l.node.fav = !l.node.fav; }) },
           icon('star', '1.2em', !!node.fav), node.fav ? 'W ulubionych' : 'Ulubione'),
-        !isStudyNode(node) ? h('button', { class: 'btn fav-toggle', type: 'button',
-          onclick: act((id) => {
-            const l = locate(id); if (!l) return;
-            const nt = isSermonNode(l.node) ? l.node.tags.filter((x) => x !== SERMON_TAG) : [...l.node.tags, SERMON_TAG];
-            l.node.tags = nt; sheetCtx.tags = [...nt];
-            state.settings.sermonsCollapsed = false; saveSettings();
-          }) }, icon('pulpit'), isSermonNode(node) ? 'Z Kazań' : 'Do Kazań') : null) : null,
+        !isStudyNode(node) ? h('select', { class: 'btn grp-select', 'aria-label': 'Grupa na ekranie głównym',
+          onchange: (e) => { const key = e.target.value; act((id) => setNodeGroup(id, key))(); } },
+          h('option', { value: 'notes', selected: groupOf(node) === 'notes' }, 'Grupa: Notatki'),
+          ...groups().filter((g) => g.key !== 'studies').map((g) => h('option', { value: g.key, selected: groupOf(node) === g.key }, 'Grupa: ' + g.name))) : null) : null,
 
       isRoot ? h('div', { class: 'field' },
         h('span', { class: 'lbl' }, 'Tagi'),
@@ -2061,6 +2092,135 @@
     relocate(id, destId, where, copy);
   }
 
+  /* ================= Tagi i grupy ================= */
+  // Przypisanie notatki głównej do grupy: tag grupy trafia na POCZĄTEK listy tagów (pierwszy decyduje), tagi innych grup są zdejmowane.
+  function setNodeGroup(id, key) {
+    const l = locate(id); if (!l || l.parent) return;
+    const gtags = groups().map((g) => g.tag), g = groups().find((x) => x.key === key);
+    const keep = l.node.tags.filter((t) => !gtags.includes(t));
+    l.node.tags = g ? [g.tag, ...keep] : keep;
+    sheetCtx.tags = [...l.node.tags];
+    if (g) setGroupCollapsed(key, false);
+    saveSettings();
+  }
+
+  const eachNode = (list, fn) => { for (const n of list) { fn(n); eachNode(n.children, fn); } };
+
+  async function doRenameTag(from, to) {
+    const target = allTags(state.roots).find((x) => x.tag === to);
+    if (target) {
+      const ok = await ask({ title: `Scalić #${from} z #${to}?`, message: `Notatki z tagiem #${from} dostaną #${to} (tag #${from} zniknie).`,
+        actions: [{ value: 'ok', label: 'Scal', kind: 'primary' }, { value: '', label: 'Anuluj' }] });
+      if (!ok) return;
+    }
+    destructive(target ? `Scalono #${from} z #${to}` : `Zmieniono #${from} na #${to}`, () => {
+      eachNode(state.roots, (n) => { if (n.tags.includes(from)) n.tags = uniq(n.tags.map((t) => (t === from ? to : t))); });
+      const g = groups().find((x) => x.tag === from && !x.builtin);
+      if (g) { if (groups().some((x) => x.tag === to)) state.settings.groups = groups().filter((x) => x !== g); else g.tag = to; saveSettings(); }
+      if (state.filter.tag === from) state.filter.tag = to;
+    });
+    if (document.getElementById('tagsDlg').open) renderTagsDialog();
+  }
+
+  async function doRemoveTag(tag) {
+    const ok = await ask({ title: `Usunąć tag #${tag}?`, message: 'Tag zostanie zdjęty ze wszystkich notatek (także z archiwum). Treść notatek się nie zmieni.',
+      actions: [{ value: 'ok', label: 'Usuń tag', kind: 'danger' }, { value: '', label: 'Anuluj' }] });
+    if (!ok) return;
+    destructive(`Usunięto tag #${tag}`, () => {
+      eachNode(state.roots, (n) => { if (n.tags.includes(tag)) n.tags = n.tags.filter((t) => t !== tag); });
+      if (groups().some((g) => g.tag === tag && !g.builtin)) { state.settings.groups = groups().filter((g) => g.builtin || g.tag !== tag); saveSettings(); }
+      if (state.filter.tag === tag) state.filter.tag = null;
+    });
+    if (document.getElementById('tagsDlg').open) renderTagsDialog();
+  }
+
+  function addGroup(rawTag) {
+    const tag = cleanTag(rawTag);
+    if (!tag) { toast('Wpisz nazwę tagu (litery, cyfry, - lub _).'); return false; }
+    if (groups().some((g) => g.tag === tag)) { toast(`Grupa z tagiem #${tag} już istnieje.`); return false; }
+    state.settings.groups = sanitizeGroups([...groups(), { key: 'g' + uid().slice(0, 8), tag, name: tag.charAt(0).toUpperCase() + tag.slice(1).replace(/[-_]+/g, ' ') }]);
+    saveSettings(); render(); renderTagsDialog();
+    return true;
+  }
+  function moveGroup(i, dir) {
+    const a = groups().slice(), j = i + dir;
+    if (j < 0 || j >= a.length) return;
+    [a[i], a[j]] = [a[j], a[i]];
+    state.settings.groups = a; saveSettings(); render(); renderTagsDialog();
+  }
+  function deleteGroup(g) {
+    state.settings.groups = groups().filter((x) => x !== g); saveSettings(); render(); renderTagsDialog();
+    toast(`Usunięto grupę „${g.name}”. Notatki z tagiem #${g.tag} wróciły do „Notatek”.`, { duration: 5000 });
+  }
+
+  let tgEdit = null;   // tag, którego nazwę właśnie zmieniamy
+  function openTagsDialog() {
+    let dlg = document.getElementById('tagsDlg');
+    if (!dlg) {
+      dlg = h('dialog', { id: 'tagsDlg', class: 'sheet', 'aria-label': 'Tagi i grupy' });
+      dlg.addEventListener('click', (e) => { if (e.target === dlg) dlg.close(); });
+      dlg.addEventListener('close', () => { tgEdit = null; });
+      document.body.append(dlg);
+    }
+    tgEdit = null;
+    renderTagsDialog();
+    dlg.showModal();
+  }
+
+  function renderTagsDialog() {
+    const dlg = document.getElementById('tagsDlg'); if (!dlg) return;
+    const prev = dlg.querySelector('.tg-body'), top = prev ? prev.scrollTop : 0;
+    const gs = groups(), tags = allTags(state.roots);
+    const locked = (t) => BUILTIN_GROUPS.some((b) => b.tag === t);
+
+    const groupRow = (g, i) => h('div', { class: 'tg-row' },
+      h('input', { class: 'tg-name', type: 'text', value: g.name, maxlength: '40', autocomplete: 'off', 'aria-label': 'Nazwa grupy',
+        onchange: (e) => { g.name = e.target.value.trim().slice(0, 40) || g.name; saveSettings(); render(); renderTagsDialog(); } }),
+      h('span', { class: 'tg-tag' }, '#' + g.tag),
+      h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'W górę', disabled: i === 0, onclick: () => moveGroup(i, -1) }, icon('up')),
+      h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'W dół', disabled: i === gs.length - 1, onclick: () => moveGroup(i, 1) }, icon('down')),
+      g.builtin ? h('span', { class: 'tg-lock' }, 'wbudowana') : h('button', { class: 'icon-btn', type: 'button', 'aria-label': `Usuń grupę ${g.name}`, onclick: () => deleteGroup(g) }, icon('trash')));
+
+    const tagRow = (t) => {
+      if (tgEdit === t.tag) {
+        const inp = h('input', { class: 'tg-name', type: 'text', value: t.tag, autocomplete: 'off', autocapitalize: 'none', 'aria-label': 'Nowa nazwa tagu',
+          onkeydown: (e) => { if (e.key === 'Enter') { e.preventDefault(); save(); } } });
+        const save = () => { const to = cleanTag(inp.value); tgEdit = null; if (to && to !== t.tag) doRenameTag(t.tag, to); else renderTagsDialog(); };
+        setTimeout(() => { inp.focus(); inp.select(); }, 30);
+        return h('div', { class: 'tg-row' }, h('span', { class: 'tg-tag' }, '#'), inp,
+          h('button', { class: 'btn small primary', type: 'button', onclick: save }, 'Zapisz'),
+          h('button', { class: 'btn small', type: 'button', onclick: () => { tgEdit = null; renderTagsDialog(); } }, 'Anuluj'));
+      }
+      const g = gs.find((x) => x.tag === t.tag);
+      return h('div', { class: 'tg-row' },
+        h('span', { class: 'tg-tag' }, '#' + t.tag), h('span', { class: 'tg-count' }, String(t.count)),
+        g ? h('span', { class: 'tg-badge' }, g.name) : null,
+        h('span', { class: 'tg-grow' }),
+        locked(t.tag) ? h('span', { class: 'tg-lock' }, 'wbudowany') : [
+          h('button', { class: 'btn small', type: 'button', onclick: () => { tgEdit = t.tag; renderTagsDialog(); } }, 'Nazwa'),
+          g ? null : h('button', { class: 'btn small', type: 'button', onclick: () => addGroup(t.tag) }, '+ Grupa'),
+          h('button', { class: 'btn small', type: 'button', onclick: () => doRemoveTag(t.tag) }, 'Usuń')]);
+    };
+
+    const newIn = h('input', { class: 'tg-name', type: 'text', placeholder: 'tag nowej grupy, np. praca', autocomplete: 'off', autocapitalize: 'none', 'aria-label': 'Tag nowej grupy',
+      onkeydown: (e) => { if (e.key === 'Enter') { e.preventDefault(); if (addGroup(newIn.value)) newIn.value = ''; } } });
+
+    const inner = h('div', { class: 'sheet-inner' },
+      h('div', { class: 'sheet-head' },
+        h('h2', {}, 'Tagi i grupy'),
+        h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Zamknij', onclick: () => dlg.close() }, icon('x'))),
+      h('div', { class: 'tg-body' },
+        h('h3', { class: 'tg-h' }, 'Grupy na ekranie głównym'),
+        h('p', { class: 'hint', style: 'margin-top:0' }, 'Notatka należy do grupy, której tag jest pierwszy na jej liście tagów; bez takiego tagu jest w „Notatkach” (zawsze na górze). Kolejność poniżej to kolejność na ekranie. Pusta grupa się nie wyświetla. Grupę przypiszesz też w oknie notatki.'),
+        h('div', { class: 'tg-list' }, gs.map(groupRow)),
+        h('div', { class: 'tg-row' }, newIn, h('button', { class: 'btn small primary', type: 'button', onclick: () => { if (addGroup(newIn.value)) newIn.value = ''; } }, 'Dodaj grupę')),
+        h('h3', { class: 'tg-h' }, 'Tagi'),
+        tags.length ? h('div', { class: 'tg-list' }, tags.map(tagRow)) : h('p', { class: 'hint' }, 'Nie ma jeszcze żadnych tagów. Wpisz #tag w treści notatki głównej albo dodaj go w jej oknie.')));
+    const old = dlg.querySelector(':scope > .sheet-inner');   // toast mieszka w dialogu — podmieniamy tylko treść, nie całość
+    if (old) old.replaceWith(inner); else dlg.prepend(inner);
+    const body = dlg.querySelector('.tg-body'); if (body) body.scrollTop = top;
+  }
+
   /* ================= Okno potwierdzenia ================= */
   function ask({ title, message, actions }) {
     return new Promise((resolve) => {
@@ -2096,8 +2256,16 @@
     };
     nodes.forEach((n) => emit(n, 0));
     while (lines.length && lines[lines.length - 1] === '') lines.pop();
-    return lines.join('\n') + '\n';
+    const gl = groups().map(({ key, name, tag }) => ({ key, name, tag }));
+    const head = nodes === state.roots && JSON.stringify(gl) !== JSON.stringify(BUILTIN_GROUPS.map(({ key, name, tag }) => ({ key, name, tag })))
+      ? `<!-- mindnotes:groups ${JSON.stringify(gl).replace(/-/g, '\\u002d')} -->\n\n` : '';   // definicje grup (ustawienia nie wchodzą do notatek); „-” zakodowane, żeby nie zamknąć komentarza
+    return head + lines.join('\n') + '\n';
   }
+  const extractGroups = (text) => {
+    const m = /^<!--\s*mindnotes:groups\s+(\[[^\n]*\])\s*-->\s*$/m.exec(String(text));
+    if (!m) return null;
+    try { return sanitizeGroups(JSON.parse(m[1])); } catch (e) { return null; }
+  };
 
   const DATE_TAIL = /\s*·\s*(\d{4})-(\d{2})-(\d{2})(?:[ T](\d{2}):(\d{2}))?\s*$/;
 
@@ -2611,7 +2779,7 @@ ${nodes.map(note).join('\n')}
       list.replaceChildren(...[
         h('button', { class: 'btn primary', type: 'button', onclick: () => done(() => insertVerses(null, info)) }, icon('plus'), 'Nowa notatka z tym fragmentem'),
         ...notes.slice(0, 60).map((n) => h('button', { class: 'study-row', type: 'button', onclick: () => done(() => insertVerses(n.id, info)) },
-          h('span', { class: 'study-top' }, h('b', {}, plain(n.text)), h('span', { class: 'hint', style: 'margin:0' }, GROUP_LABEL[groupOf(n)])))),
+          h('span', { class: 'study-top' }, h('b', {}, plain(n.text)), h('span', { class: 'hint', style: 'margin:0' }, groupName(groupOf(n)))))),
         notes.length > 60 ? h('p', { class: 'hint' }, `Pokazano 60 z ${notes.length} — zawęź wyszukiwanie.`) : null,
         !notes.length && k ? h('p', { class: 'hint' }, 'Brak notatek pasujących do wyszukiwania.') : null].filter(Boolean));
     };
@@ -2861,9 +3029,19 @@ ${nodes.map(note).join('\n')}
       });
       if (!mode) return;
     }
+    const gr = extractGroups(text);
     destructive(`Zaimportowano ${n} notatek`, () => {
       state.roots = mode === 'append' ? [...state.roots, ...imported] : imported;
       state.targetId = null;
+      if (gr) {
+        if (mode === 'replace') state.settings.groups = gr;
+        else for (const g of gr) {     // dołączanie: tylko grupy, których tagu jeszcze nie ma
+          if (g.builtin || groups().some((x) => x.tag === g.tag)) continue;
+          const key = groups().some((x) => x.key === g.key) ? 'g' + uid().slice(0, 8) : g.key;
+          state.settings.groups = sanitizeGroups([...groups(), { ...g, key }]);
+        }
+        saveSettings();
+      }
     }, { backup: true });
   }
 
@@ -3289,6 +3467,7 @@ ${nodes.map(note).join('\n')}
       item('upload', 'Wklej ze schowka (.md)', pasteFromClipboard),
       item('map', 'Podgląd mapy myśli', openMapView),
       item('archive', arch ? 'Wróć do notatek' : 'Archiwum' + (archived ? ` (${archived})` : ''), () => setView(arch ? 'main' : 'archive')),
+      item('tag', 'Tagi i grupy', openTagsDialog),
       h('hr', {}),
       item('unfold', 'Rozwiń wszystko', () => { setCollapsedAll(state.roots, false); saveNotes(); render(); }),
       item('fold', 'Zwiń wszystko', collapseAll),
