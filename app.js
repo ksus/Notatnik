@@ -3141,10 +3141,11 @@ ${nodes.map(note).join('\n')}
      Dostawcy: Gemini API (klucz użytkownika) lub Ollama na komputerze (model wizyjny, adres lokalny).
      Ustawienia (w tym klucz API) są w osobnym kluczu localStorage — nie wchodzą do eksportu .md, kopii ani Dropboxa. */
   const AI_KEY = 'drzewko.ai.v1';
-  const AI_DEFAULT = { provider: 'gemini', gKey: '', gModel: 'gemini-flash-latest', oUrl: 'http://localhost:11434', oModel: 'qwen2.5vl' };
+  const AI_DEFAULT = { provider: 'gemini', gKey: '', gModel: 'gemini-flash-lite-latest', fallback: true, oUrl: 'http://localhost:11434', oModel: 'qwen2.5vl' };
   const aiCfg = { ...AI_DEFAULT };
   try { Object.assign(aiCfg, JSON.parse(localStorage.getItem(AI_KEY) || '{}')); } catch (e) { /* ignoruj */ }
   if (!['gemini', 'ollama'].includes(aiCfg.provider)) aiCfg.provider = 'gemini';
+  aiCfg.fallback = aiCfg.fallback !== false;
   const aiSave = () => { try { localStorage.setItem(AI_KEY, JSON.stringify(aiCfg)); } catch (e) { /* ignoruj */ } };
 
   const PHOTO_PROMPT = [
@@ -3211,7 +3212,7 @@ ${nodes.map(note).join('\n')}
   }
 
   // Gemini bywa przeciążony (503) albo chwilowo wyczerpuje limit (429): ponawiamy z przerwami, a potem przełączamy się na kolejny model.
-  const GEMINI_FALLBACKS = ['gemini-flash-latest', 'gemini-flash-lite-latest', 'gemini-2.5-flash', 'gemini-2.5-flash-lite'];
+  const GEMINI_FALLBACKS = ['gemini-flash-lite-latest', 'gemini-flash-latest', 'gemini-2.5-flash-lite', 'gemini-2.5-flash'];
   const GEMINI_TRIES = 3, GEMINI_WAITS = [2000, 5000];
   const sleep = (ms, signal) => new Promise((res, rej) => {
     const t = setTimeout(res, ms);
@@ -3220,9 +3221,9 @@ ${nodes.map(note).join('\n')}
 
   async function askGemini(b64, signal, onStatus = () => {}) {
     const key = aiCfg.gKey.trim();
-    if (!key) throw new Error('Wpisz klucz API Gemini (utworzysz go na aistudio.google.com/apikey).');
+    if (!key) throw new Error('Brak klucza API Gemini — wpisz go w Ustawienia → Zdjęcia i AI (klucz utworzysz na aistudio.google.com/apikey).');
     const primary = (aiCfg.gModel.trim() || AI_DEFAULT.gModel).replace(/^models\//, '');
-    const models = [primary, ...GEMINI_FALLBACKS.filter((m) => m !== primary)];
+    const models = aiCfg.fallback === false ? [primary] : [primary, ...GEMINI_FALLBACKS.filter((m) => m !== primary)];
     const body = JSON.stringify({
       contents: [{ parts: [{ text: PHOTO_PROMPT }, { inline_data: { mime_type: 'image/jpeg', data: b64 } }] }],
       generationConfig: { temperature: 0.2, maxOutputTokens: 8192 },
@@ -3273,6 +3274,37 @@ ${nodes.map(note).join('\n')}
     return text;
   }
 
+  // Sekcja „Zdjęcia i AI” w Ustawieniach: dostawca, klucz, modele (okno zdjęcia ma tylko szybki wybór dostawcy).
+  function aiSettingsSection() {
+    const field = (label, key, type, ph, list) => h('label', { class: 'field' },
+      h('span', { class: 'lbl' }, label),
+      h('input', { type, value: aiCfg[key], placeholder: ph || '', list: list || null, autocomplete: 'off', spellcheck: 'false', autocapitalize: 'off',
+        oninput: (e) => { aiCfg[key] = e.target.value.trim(); aiSave(); } }));
+    const keyIn = field('Klucz API', 'gKey', 'password', 'AIza…');
+    const gBox = h('div', {},
+      keyIn,
+      field('Model', 'gModel', 'text', AI_DEFAULT.gModel, 'aiModels'),
+      h('datalist', { id: 'aiModels' }, GEMINI_FALLBACKS.map((m) => h('option', { value: m }))),
+      h('label', { class: 'check' },
+        h('input', { type: 'checkbox', checked: aiCfg.fallback ? '' : null, onchange: (e) => { aiCfg.fallback = e.target.checked; aiSave(); } }),
+        h('span', {}, 'Gdy model jest zajęty, przełączaj na inne modele Gemini')),
+      h('div', { class: 'two', style: 'margin-top:.5rem' },
+        h('button', { class: 'btn', type: 'button', onclick: () => { const i = keyIn.querySelector('input'); i.type = i.type === 'password' ? 'text' : 'password'; } }, 'Pokaż / ukryj klucz'),
+        h('button', { class: 'btn danger', type: 'button', onclick: () => { aiCfg.gKey = ''; aiSave(); keyIn.querySelector('input').value = ''; toast('Usunięto klucz API z tej przeglądarki.'); } }, 'Usuń klucz')),
+      h('p', { class: 'hint' }, 'Darmowy klucz: aistudio.google.com/apikey. Klucz zostaje tylko w tej przeglądarce (nie trafia do eksportu ani kopii zapasowych). Zdjęcie jest wysyłane do Google; w darmowej warstwie Google może używać wysyłanych treści do ulepszania produktów. Przy przeciążeniu aplikacja ponawia próbę, a potem próbuje kolejnych modeli (lite jest zwykle mniej obciążony).'));
+    const oBox = h('div', {},
+      field('Adres Ollamy', 'oUrl', 'text', AI_DEFAULT.oUrl),
+      field('Model wizyjny', 'oModel', 'text', AI_DEFAULT.oModel),
+      h('p', { class: 'hint' }, 'Zdjęcie nie opuszcza komputera. Wymaga Ollamy z modelem obsługującym obrazy (np. „ollama pull qwen2.5vl”) i zmiennej OLLAMA_ORIGINS z adresem aplikacji. Działa tylko na komputerze, na którym stoi Ollama.'));
+    const show = () => { gBox.hidden = aiCfg.provider !== 'gemini'; oBox.hidden = aiCfg.provider !== 'ollama'; };
+    show();
+    return h('div', { class: 'section' },
+      h('h3', {}, 'Notatka ze zdjęcia'),
+      segmented('aiprov2', [['gemini', 'Gemini API'], ['ollama', 'Ollama (lokalnie)']], aiCfg.provider, (v) => { aiCfg.provider = v; aiSave(); show(); }),
+      gBox, oBox,
+      h('p', { class: 'hint' }, 'Użycie: Menu (⋯) → Notatka ze zdjęcia.'));
+  }
+
   let photoCtrl = null;
   function openPhotoDialog() {
     let dlg = document.getElementById('photoDlg');
@@ -3303,21 +3335,6 @@ ${nodes.map(note).join('\n')}
       dlg.append(inp); inp.click();
     };
 
-    const field = (label, key, type, ph) => h('label', { class: 'field' },
-      h('span', { class: 'lbl' }, label),
-      h('input', { type, value: aiCfg[key], placeholder: ph || '', autocomplete: 'off', spellcheck: 'false', autocapitalize: 'off',
-        oninput: (e) => { aiCfg[key] = e.target.value; aiSave(); } }));
-
-    const gBox = h('div', {},
-      field('Klucz API Gemini', 'gKey', 'password', 'AIza…'),
-      field('Model', 'gModel', 'text', AI_DEFAULT.gModel),
-      h('p', { class: 'hint' }, 'Zdjęcie jest wysyłane do Google. Klucz zostaje tylko w tej przeglądarce (nie trafia do eksportu ani kopii zapasowych). Darmowy klucz: aistudio.google.com/apikey.'));
-    const oBox = h('div', {},
-      field('Adres Ollamy', 'oUrl', 'text', AI_DEFAULT.oUrl),
-      field('Model wizyjny', 'oModel', 'text', AI_DEFAULT.oModel),
-      h('p', { class: 'hint' }, 'Zdjęcie nie opuszcza komputera. Wymaga Ollamy z modelem obsługującym obrazy (np. „ollama pull qwen2.5vl”) oraz zmiennej OLLAMA_ORIGINS z adresem aplikacji. Działa tylko na komputerze, na którym stoi Ollama.'));
-    const showProv = () => { gBox.hidden = aiCfg.provider !== 'gemini'; oBox.hidden = aiCfg.provider !== 'ollama'; };
-
     go.addEventListener('click', async () => {
       if (!file) return;
       photoCtrl = new AbortController();
@@ -3343,8 +3360,8 @@ ${nodes.map(note).join('\n')}
       h('div', { class: 'section' },
         h('h3', {}, 'Dostawca'),
         segmented('aiprov', [['gemini', 'Gemini API'], ['ollama', 'Ollama (lokalnie)']], aiCfg.provider,
-          (v) => { aiCfg.provider = v; aiSave(); showProv(); })),
-      gBox, oBox,
+          (v) => { aiCfg.provider = v; aiSave(); }),
+        h('p', { class: 'hint' }, 'Klucz API, model i adres Ollamy: ', h('a', { href: '#', class: 'ext-link', onclick: (e) => { e.preventDefault(); dlg.close(); settingsGroup = 'ai'; openSettings(); } }, 'Ustawienia → Zdjęcia i AI'), '.')),
       h('div', { class: 'two pair', style: 'margin-top:.6rem' },
         h('button', { class: 'btn', type: 'button', onclick: () => pick(true) }, icon('camera'), 'Zrób zdjęcie'),
         h('button', { class: 'btn', type: 'button', onclick: () => pick(false) }, icon('upload'), 'Wybierz z galerii')),
@@ -3353,7 +3370,6 @@ ${nodes.map(note).join('\n')}
       h('div', { class: 'btn-row', style: 'margin-top:.5rem' },
         h('button', { class: 'btn', type: 'button', onclick: () => dlg.close() }, 'Anuluj'),
         go)));
-    showProv();
     dlg.showModal();
   }
 
@@ -3833,6 +3849,8 @@ ${nodes.map(note).join('\n')}
           check('Zapisuj udostępnione treści od razu do Skrzynki (bez pytania)', s.shareInstant,
             (e) => { s.shareInstant = e.target.checked; saveSettings(); }),
           h('p', { class: 'hint' }, 'Android: w innej aplikacji wybierz „Udostępnij” i wskaż MindNotes (musi być zainstalowana). Wpis trafia do notatki „📥 Skrzynka”. Bez tej opcji najpierw zobaczysz podgląd i wybierzesz, gdzie go dodać.'))),
+
+      group('ai', 'Zdjęcia i AI', aiSettingsSection()),
 
       group('export', 'Eksport i import',
         h('div', { class: 'section' },
