@@ -122,7 +122,7 @@ Menu (⋯) → **Notatka ze zdjęcia**: robisz zdjęcie (albo wybierasz z galeri
 
 ## Notatka z tekstu (AI)
 
-Menu (⋯) → **Notatka z tekstu (AI)**: wklejasz tekst (albo wczytujesz plik `.txt` / `.md`, do 2 MB), wybierasz długość notatki (krótka ok. 10–15 linii, średnia 25–40, dłuższa 50–80) i **Skróć do notatki**. Ten sam dostawca i klucz co przy zdjęciu (Ustawienia → *Zdjęcia i AI*). Model zwraca `.md` zgodny z markmap (`# tytuł`, `## części`, lista), który trafia do okna podglądu — poprawiasz i zatwierdzasz **Importuj** („Cofnij” działa jak zawsze). Limit tekstu: 300 000 znaków. Dla Ollamy aplikacja ustawia większe okno kontekstu (`num_ctx`, do 32 768 tokenów) proporcjonalnie do długości tekstu; przy bardzo długich tekstach potrzeba więcej pamięci.
+Menu (⋯) → **Notatka z tekstu (AI)**: wklejasz tekst (albo wczytujesz plik `.txt` / `.md` do 2 MB albo **`.pdf` do 14 MB** — PDF jest wysyłany w całości do Gemini (też skany) i **nie działa z Ollamą**), wybierasz długość notatki (krótka ok. 10–15 linii, średnia 25–40, dłuższa 50–80) i **Skróć do notatki**. Ten sam dostawca i klucz co przy zdjęciu (Ustawienia → *Zdjęcia i AI*). Model zwraca `.md` zgodny z markmap (`# tytuł`, `## części`, lista), który trafia do okna podglądu — poprawiasz i zatwierdzasz **Importuj** („Cofnij” działa jak zawsze). **Język:** każdy prompt (zdjęcie, tekst, PDF) każe zwrócić notatkę po polsku — tekst w innym języku jest tłumaczony (nazwy własne zostają, odwołania biblijne po polsku, np. John 3:16 → J 3,16). Limit tekstu: 300 000 znaków. Dla Ollamy aplikacja ustawia większe okno kontekstu (`num_ctx`, do 32 768 tokenów) proporcjonalnie do długości tekstu; przy bardzo długich tekstach potrzeba więcej pamięci.
 
 ## Wersety biblijne (offline)
 

@@ -3160,7 +3160,8 @@ ${nodes.map(note).join('\n')}
     '- Maksymalnie 4 poziomy. Jedna myśl w jednej linii, krótkie hasła zamiast pełnych zdań.',
     '- Jeśli treści jest dużo, skracaj ją: zachowaj najważniejsze myśli, tezy, definicje, liczby, daty, imiona i odwołania biblijne (np. J 3,16), pomiń powtórzenia, dygresje i dopowiedzenia.',
     '- Jeśli treści jest mało, przepisz ją wiernie, niczego nie dodając od siebie.',
-    '- Nie zmieniaj języka tekstu. Nie zgaduj nieczytelnych fragmentów: pomiń je albo wpisz "[nieczytelne]".',
+    '- Notatka ma być po polsku: jeśli tekst jest w innym języku, przetłumacz go na polski (nazwy własne zostaw w oryginale, odwołania biblijne zapisuj po polsku, np. John 3:16 → J 3,16). Tekst polski zostaw bez zmian.',
+    '- Nie zgaduj nieczytelnych fragmentów: pomiń je albo wpisz "[nieczytelne]".',
     '- Znaku # używaj tylko w nagłówkach. Bez tabel, linków, obrazków i linii poziomych. Dozwolone jest tylko **pogrubienie** kluczowych pojęć.',
     '- Jeśli na zdjęciu nie ma tekstu, zwróć jedną linię: "# Brak tekstu".',
   ].join('\n');
@@ -3229,7 +3230,9 @@ ${nodes.map(note).join('\n')}
     const body = JSON.stringify({
       contents: [{ parts: input.b64
         ? [{ text: PHOTO_PROMPT }, { inline_data: { mime_type: 'image/jpeg', data: input.b64 } }]
-        : [{ text: input.prompt + '\n\n' + input.text }] }],
+        : input.pdf
+          ? [{ text: input.prompt }, { inline_data: { mime_type: 'application/pdf', data: input.pdf } }]
+          : [{ text: input.prompt + '\n\n' + input.text }] }],
       generationConfig: { temperature: 0.2, maxOutputTokens: 8192 },
     });
     let last = null;
@@ -3266,6 +3269,7 @@ ${nodes.map(note).join('\n')}
   }
 
   async function askOllama(input, signal) {
+    if (input.pdf) throw new Error('PDF obsługuje tylko Gemini — przełącz dostawcę albo wklej tekst z pliku.');
     const base = (aiCfg.oUrl.trim() || AI_DEFAULT.oUrl).replace(/\/+$/, '');
     const model = aiCfg.oModel.trim() || AI_DEFAULT.oModel;
     const d = await aiFetchJson(base + '/api/chat', {
@@ -3308,7 +3312,7 @@ ${nodes.map(note).join('\n')}
       h('h3', {}, 'Notatka ze zdjęcia'),
       segmented('aiprov2', [['gemini', 'Gemini API'], ['ollama', 'Ollama (lokalnie)']], aiCfg.provider, (v) => { aiCfg.provider = v; aiSave(); show(); }),
       gBox, oBox,
-      h('p', { class: 'hint' }, 'Użycie: Menu (⋯) → Notatka ze zdjęcia albo Notatka z tekstu (AI).'));
+      h('p', { class: 'hint' }, 'Użycie: Menu (⋯) → Notatka ze zdjęcia albo Notatka z tekstu (AI). Teksty w innych językach są tłumaczone na polski.'));
   }
 
   let photoCtrl = null;
@@ -3382,6 +3386,7 @@ ${nodes.map(note).join('\n')}
   /* ================= Notatka z tekstu (AI) =================
      Menu → „Notatka z tekstu (AI)”: wklejony tekst albo wczytany plik tekstowy (.txt, .md) jest skracany przez wybranego dostawcę AI
      do notatki w .md zgodnym z markmap. Wynik trafia do okna podglądu (poprawki → Importuj), jak przy zdjęciu. */
+  const PDF_MAX = 14 * 1048576;                  // bajtów; zapytanie (base64) do Gemini ma limit ok. 20 MB
   const TEXT_MAX = 300000;                       // znaków; więcej odrzucamy (limity modeli i pamięć telefonu)
   const TEXT_LEVELS = { short: 'ok. 10–15 linii', mid: 'ok. 25–40 linii', long: 'ok. 50–80 linii' };
   const textPrompt = (level) => [
@@ -3394,7 +3399,8 @@ ${nodes.map(note).join('\n')}
     '- Szczegóły to lista "- ..."; kolejne poziomy wcinaj dwiema spacjami ("  - ...").',
     '- Maksymalnie 4 poziomy. Jedna myśl w jednej linii, krótkie hasła zamiast pełnych zdań.',
     `- Skracaj: zachowaj najważniejsze myśli, tezy, definicje, liczby, daty, imiona i odwołania biblijne (np. J 3,16); pomiń powtórzenia, przykłady i dygresje. Docelowa długość notatki: ${TEXT_LEVELS[level] || TEXT_LEVELS.mid}.`,
-    '- Nie dodawaj własnych myśli ani informacji, których nie ma w tekście. Nie zmieniaj języka tekstu.',
+    '- Nie dodawaj własnych myśli ani informacji, których nie ma w tekście.',
+    '- Notatka ma być po polsku: jeśli tekst jest w innym języku, przetłumacz go na polski (nazwy własne zostaw w oryginale, odwołania biblijne zapisuj po polsku, np. John 3:16 → J 3,16). Tekst polski zostaw bez zmian.',
     '- Znaku # używaj tylko w nagłówkach. Bez tabel, linków, obrazków i linii poziomych. Dozwolone jest tylko **pogrubienie** kluczowych pojęć.',
     '',
     'TEKST:',
@@ -3408,25 +3414,38 @@ ${nodes.map(note).join('\n')}
       dlg.addEventListener('close', () => { if (photoCtrl) photoCtrl.abort(); });
       document.body.append(dlg);
     }
-    let level = 'mid';
+    let level = 'mid', pdf = null;   // pdf: { b64, name } — plik PDF wysyłany w całości (tylko Gemini)
     const status = h('p', { class: 'hint', role: 'status', 'aria-live': 'polite' });
     const setErr = (m) => { status.textContent = m || ''; status.style.color = m ? 'var(--danger)' : ''; };
-    const ta = h('textarea', { rows: '9', spellcheck: 'false', autocomplete: 'off', placeholder: 'Wklej tekst albo wczytaj plik .txt / .md…' });
+    const PLACEHOLDER_TEXT = 'Wklej tekst albo wczytaj plik .txt, .md lub .pdf…';
+    const ta = h('textarea', { rows: '9', spellcheck: 'false', autocomplete: 'off', placeholder: PLACEHOLDER_TEXT });
     const count = h('p', { class: 'hint', style: 'margin:.3rem 0 0' });
     const go = h('button', { class: 'btn primary', type: 'button', disabled: true }, icon('check'), 'Skróć do notatki');
     const refresh = () => {
       const n = ta.value.trim().length;
       count.textContent = n ? `${n.toLocaleString('pl-PL')} znaków (ok. ${Math.max(1, Math.round(ta.value.trim().split(/\s+/).length))} słów)` : '';
-      go.disabled = !n;
+      go.disabled = !(n || pdf);
     };
-    ta.addEventListener('input', () => { setErr(''); refresh(); });
+    ta.addEventListener('input', () => { if (pdf && ta.value) { pdf = null; ta.placeholder = PLACEHOLDER_TEXT; } setErr(''); refresh(); });
 
     const loadFile = () => {
-      const inp = h('input', { type: 'file', accept: '.txt,.md,.markdown,.text,.csv,text/plain,text/markdown', hidden: true });
+      const inp = h('input', { type: 'file', accept: '.txt,.md,.markdown,.text,.csv,.pdf,text/plain,text/markdown,application/pdf', hidden: true });
       inp.addEventListener('change', async () => {
         const f = inp.files && inp.files[0]; inp.remove();
         if (!f) return;
+        const isPdf = /\.pdf$/i.test(f.name) || f.type === 'application/pdf';
+        if (isPdf) {
+          if (f.size > PDF_MAX) { setErr(`PDF jest za duży (${(f.size / 1048576).toFixed(1)} MB, limit ${PDF_MAX / 1048576} MB).`); return; }
+          try {
+            const url = await new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = rej; r.readAsDataURL(f); });
+            pdf = { b64: String(url).slice(String(url).indexOf(',') + 1), name: f.name };
+            ta.value = ''; ta.placeholder = `Wczytano PDF: ${f.name} (${(f.size / 1048576).toFixed(1)} MB). Zostanie przesłany do Gemini w całości. Wpisanie tekstu w to pole anuluje PDF.`;
+            setErr(''); status.textContent = aiCfg.provider === 'gemini' ? 'PDF gotowy do przetworzenia.' : 'PDF obsługuje tylko Gemini — wybierz dostawcę Gemini API.'; refresh();
+          } catch (e) { setErr('Nie udało się odczytać pliku PDF.'); }
+          return;
+        }
         if (f.size > 2 * 1024 * 1024) { setErr('Plik jest za duży (limit 2 MB tekstu).'); return; }
+        pdf = null; ta.placeholder = PLACEHOLDER_TEXT;
         try { ta.value = await (f.text ? f.text() : new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = rej; r.readAsText(f); })); setErr(''); status.textContent = f.name; refresh(); }
         catch (e) { setErr('Nie udało się odczytać pliku.'); }
       });
@@ -3435,10 +3454,11 @@ ${nodes.map(note).join('\n')}
 
     go.addEventListener('click', async () => {
       const text = ta.value.trim();
-      if (!text) return;
-      if (text.length > TEXT_MAX) { setErr(`Tekst jest za długi (${text.length.toLocaleString('pl-PL')} znaków, limit ${TEXT_MAX.toLocaleString('pl-PL')}). Podziel go na części.`); return; }
+      if (!text && !pdf) return;
+      if (pdf && aiCfg.provider !== 'gemini') { setErr('PDF obsługuje tylko Gemini — wybierz dostawcę Gemini API albo wklej tekst z pliku.'); return; }
+      if (!pdf && text.length > TEXT_MAX) { setErr(`Tekst jest za długi (${text.length.toLocaleString('pl-PL')} znaków, limit ${TEXT_MAX.toLocaleString('pl-PL')}). Podziel go na części.`); return; }
       photoCtrl = new AbortController();
-      const ctrl = photoCtrl, input = { text, prompt: textPrompt(level) };
+      const ctrl = photoCtrl, input = pdf ? { pdf: pdf.b64, prompt: textPrompt(level).replace(/TEKST:$/, 'Treść dokumentu jest w załączonym pliku PDF.') } : { text, prompt: textPrompt(level) };
       go.disabled = true; setErr(''); status.textContent = 'Skracanie tekstu… (może potrwać do minuty)';
       try {
         const raw = aiCfg.provider === 'ollama' ? await askOllama(input, ctrl.signal) : await askGemini(input, ctrl.signal, (m) => { status.textContent = m; });
@@ -3449,7 +3469,7 @@ ${nodes.map(note).join('\n')}
       } catch (e) {
         if (e && e.name === 'AbortError') return;
         setErr(e && e.message ? e.message : 'Nie udało się skrócić tekstu.');
-      } finally { go.disabled = !ta.value.trim(); }
+      } finally { go.disabled = !(ta.value.trim() || pdf); }
     });
 
     dlg.replaceChildren(h('div', { class: 'sheet-inner' },
