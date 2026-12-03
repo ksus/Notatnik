@@ -3203,30 +3203,61 @@ ${nodes.map(note).join('\n')}
     let data = null; try { data = await r.json(); } catch (e) { /* brak JSON */ }
     if (!r.ok) {
       const m = data && data.error ? (data.error.message || data.error) : '';
-      throw new Error(typeof m === 'string' && m ? m : 'Błąd HTTP ' + r.status);
+      const err = new Error(typeof m === 'string' && m ? m : 'Błąd HTTP ' + r.status);
+      err.status = r.status;
+      throw err;
     }
     return data;
   }
 
-  async function askGemini(b64, signal) {
+  // Gemini bywa przeciążony (503) albo chwilowo wyczerpuje limit (429): ponawiamy z przerwami, a potem przełączamy się na kolejny model.
+  const GEMINI_FALLBACKS = ['gemini-flash-latest', 'gemini-flash-lite-latest', 'gemini-2.5-flash', 'gemini-2.5-flash-lite'];
+  const GEMINI_TRIES = 3, GEMINI_WAITS = [2000, 5000];
+  const sleep = (ms, signal) => new Promise((res, rej) => {
+    const t = setTimeout(res, ms);
+    if (signal) signal.addEventListener('abort', () => { clearTimeout(t); rej(new DOMException('Przerwano', 'AbortError')); }, { once: true });
+  });
+
+  async function askGemini(b64, signal, onStatus = () => {}) {
     const key = aiCfg.gKey.trim();
     if (!key) throw new Error('Wpisz klucz API Gemini (utworzysz go na aistudio.google.com/apikey).');
-    const model = (aiCfg.gModel.trim() || AI_DEFAULT.gModel).replace(/^models\//, '');
-    const d = await aiFetchJson(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
-      body: JSON.stringify({
-        contents: [{ parts: [{ text: PHOTO_PROMPT }, { inline_data: { mime_type: 'image/jpeg', data: b64 } }] }],
-        generationConfig: { temperature: 0.2, maxOutputTokens: 8192 },
-      }),
-    }, signal, 'Nie udało się połączyć z Gemini API. Sprawdź internet.');
-    const parts = d && d.candidates && d.candidates[0] && d.candidates[0].content && d.candidates[0].content.parts;
-    const text = (parts || []).map((p) => p.text || '').join('').trim();
-    if (!text) {
-      const why = d && d.promptFeedback && d.promptFeedback.blockReason;
-      throw new Error(why ? `Gemini odrzucił zdjęcie (${why}).` : 'Gemini nie zwrócił tekstu — spróbuj ponownie lub zmień model.');
+    const primary = (aiCfg.gModel.trim() || AI_DEFAULT.gModel).replace(/^models\//, '');
+    const models = [primary, ...GEMINI_FALLBACKS.filter((m) => m !== primary)];
+    const body = JSON.stringify({
+      contents: [{ parts: [{ text: PHOTO_PROMPT }, { inline_data: { mime_type: 'image/jpeg', data: b64 } }] }],
+      generationConfig: { temperature: 0.2, maxOutputTokens: 8192 },
+    });
+    let last = null;
+    for (let mi = 0; mi < models.length; mi++) {
+      const model = models[mi];
+      for (let n = 1; n <= GEMINI_TRIES; n++) {
+        try {
+          const d = await aiFetchJson(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`, {
+            method: 'POST', headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key }, body,
+          }, signal, 'Nie udało się połączyć z Gemini API. Sprawdź internet.');
+          const parts = d && d.candidates && d.candidates[0] && d.candidates[0].content && d.candidates[0].content.parts;
+          const text = (parts || []).map((x) => x.text || '').join('').trim();
+          if (text) return text;
+          const why = d && d.promptFeedback && d.promptFeedback.blockReason;
+          if (why) throw new Error(`Gemini odrzucił zdjęcie (${why}).`);
+          last = new Error('Gemini nie zwrócił tekstu.');   // pusta odpowiedź: spróbuj jeszcze raz / inny model
+        } catch (e) {
+          if (e && e.name === 'AbortError') throw e;
+          last = e;
+          const st = e && e.status;
+          if (st === 401 || st === 403 || st === 400) throw e;                       // zły klucz / zapytanie — ponawianie nic nie da
+          if (st === 404) break;                                                      // model nie istnieje — od razu następny
+          if (!st && !/Gemini nie zwrócił/.test(e.message)) throw e;                  // brak sieci
+        }
+        if (n < GEMINI_TRIES) {
+          const w = GEMINI_WAITS[n - 1] || 5000;
+          onStatus(`Model ${model} jest zajęty — ponawiam za ${Math.round(w / 1000)} s (${n + 1}/${GEMINI_TRIES})…`);
+          await sleep(w, signal);
+        }
+      }
+      if (mi < models.length - 1) onStatus(`Przełączam na model ${models[mi + 1]}…`);
     }
-    return text;
+    throw new Error('Wszystkie modele Gemini są teraz przeciążone lub bez limitu — spróbuj za minutę.' + (last && last.message ? ` (${last.message})` : ''));
   }
 
   async function askOllama(b64, signal) {
@@ -3294,7 +3325,7 @@ ${nodes.map(note).join('\n')}
       go.disabled = true; setErr(''); status.textContent = 'Przetwarzanie zdjęcia… (może potrwać do minuty)';
       try {
         const b64 = await photoToJpeg(file);
-        const raw = aiCfg.provider === 'ollama' ? await askOllama(b64, ctrl.signal) : await askGemini(b64, ctrl.signal);
+        const raw = aiCfg.provider === 'ollama' ? await askOllama(b64, ctrl.signal) : await askGemini(b64, ctrl.signal, (m) => { status.textContent = m; });
         const md = cleanAiMd(raw);
         if (!md) throw new Error('Model zwrócił pustą odpowiedź.');
         dlg.close();
