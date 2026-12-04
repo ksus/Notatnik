@@ -69,7 +69,7 @@ więc mapa ich nie wyświetla:
 Ta sama treść co w pliku `.md`, ale jako gotowa, sformatowana strona: notatka to nagłówek `<h1>` (z datą, ★ / 📦 i tagami),
 podwęzły to `<h2>`, głębsze poziomy to zagnieżdżone listy. Działają **pogrubienie**, *kursywa*, ~~przekreślenie~~, ==zakreślenie== i zadania `[ ]` / `[x]` (rysowane jako pola wyboru).
 
-- **Podgląd w aplikacji:** Menu (⋯) → **Podgląd HTML** — ta sama strona na pełnym ekranie (tylko do czytania; w widoku wątku tylko bieżąca gałąź), w kolorach motywu aplikacji; przycisk ⭳ w pasku pobiera ją jako `.html`, Esc lub ✕ zamyka.
+- **Podgląd w aplikacji:** Menu (⋯) → **Podgląd HTML** — ta sama strona na pełnym ekranie (tylko do czytania; w widoku wątku tylko bieżąca gałąź), w kolorach motywu aplikacji; przycisk ⭳ w pasku pobiera ją jako `.html`, a przycisk udostępniania (lewy z trzech) wysyła ten plik przez arkusz „Udostępnij” (WhatsApp, poczta itd.; bez obsługi w przeglądarce — pobranie pliku); Esc lub ✕ zamyka.
 - Całość: Ustawienia → Eksport i import → **Widok .html** (jak w `.md` — razem z notatkami z archiwum, oznaczonymi 📦).
 - Jedna notatka lub gałąź: dotknij notatki → **Sformatowany widok .html**.
 - Samodzielny plik bez skryptów i bibliotek, działa bez internetu; jasny/ciemny motyw według ustawień systemu, ładnie się drukuje (Ctrl+P → PDF).

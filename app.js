@@ -2486,6 +2486,20 @@ ${nodes.map(note).join('\n')}
     toast('Wyeksportowano ' + countNodes(nodes) + ' wpisów do sformatowanego pliku .html');
   }
 
+  // Udostępnianie sformatowanego widoku jako pliku .html (arkusz „Udostępnij”: WhatsApp, poczta itd.); bez obsługi — pobranie pliku
+  async function shareDoc(nodes = state.roots, title = '') {
+    if (!nodes.length) { toast('Nie ma jeszcze czego udostępnić.'); return; }
+    const name = fileName(title, 'html').replace(/\.html$/, '-widok.html');
+    const shareTitle = title ? plain(title) : 'Notatki z MindNotes';
+    if (navigator.share) {
+      try {
+        const file = new File([buildDocHtml(nodes, title)], name, { type: 'text/html' });
+        if (!navigator.canShare || navigator.canShare({ files: [file] })) { await navigator.share({ files: [file], title: shareTitle }); return; }
+      } catch (e) { if (e && e.name === 'AbortError') return; }
+    }
+    exportDoc(nodes, title);
+  }
+
   /* ================= Eksport mapy myśli: SVG / PNG / HTML (markmap) ================= */
   // Biblioteki (d3 + markmap-view) leżą w lib/ i są w cache service workera, więc działa offline.
   // Ładujemy je dopiero przy pierwszym eksporcie mapy.
@@ -2745,6 +2759,7 @@ ${nodes.map(note).join('\n')}
     const el = h('div', { class: 'mapview', role: 'dialog', 'aria-label': 'Widok sformatowany' },
       h('div', { class: 'mv-bar' },
         h('b', { class: 'mv-title' }, fo ? plain(fo.node.text) : 'Widok sformatowany'),
+        h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Udostępnij jako plik .html', title: 'Udostępnij (WhatsApp, poczta…)', onclick: () => shareDoc(nodes, title) }, icon('share')),
         h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Pobierz jako .html', title: 'Pobierz jako .html', onclick: () => exportDoc(nodes, title) }, icon('download')),
         h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Zamknij podgląd', title: 'Zamknij (Esc)', onclick: closeDocView }, icon('x'))),
       h('iframe', { class: 'dv-frame', title: 'Sformatowany widok notatek', sandbox: 'allow-popups allow-popups-to-escape-sandbox', srcdoc: html }));
