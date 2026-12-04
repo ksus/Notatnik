@@ -124,6 +124,14 @@ Menu (⋯) → **Notatka ze zdjęcia**: robisz zdjęcie (albo wybierasz z galeri
 
 Menu (⋯) → **Notatka z tekstu (AI)**: wklejasz tekst (albo wczytujesz plik `.txt` / `.md` do 2 MB albo **`.pdf` do 14 MB** — PDF jest wysyłany w całości do Gemini (też skany) i **nie działa z Ollamą**), wybierasz długość notatki (krótka ok. 10–15 linii, średnia 25–40, dłuższa 50–80) i **Skróć do notatki**. Ten sam dostawca i klucz co przy zdjęciu (Ustawienia → *Zdjęcia i AI*). Model zwraca `.md` zgodny z markmap (`# tytuł`, `## części`, lista), który trafia do okna podglądu — poprawiasz i zatwierdzasz **Importuj** („Cofnij” działa jak zawsze). **Język:** każdy prompt (zdjęcie, tekst, PDF) każe zwrócić notatkę po polsku — tekst w innym języku jest tłumaczony (nazwy własne zostają, odwołania biblijne po polsku, np. John 3:16 → J 3,16). Limit tekstu: 300 000 znaków. Dla Ollamy aplikacja ustawia większe okno kontekstu (`num_ctx`, do 32 768 tokenów) proporcjonalnie do długości tekstu; przy bardzo długich tekstach potrzeba więcej pamięci.
 
+## Korekta tekstu (AI)
+
+Dotknij notatki (lub podwęzła) → **Sprawdź tekst (AI)**: cała notatka razem z gałęziami idzie do AI (ten sam dostawca co przy zdjęciu, Ustawienia → *Zdjęcia i AI*) jako numerowane linie. Model ma poprawić **tylko** literówki, ortografię, interpunkcję, wielkie/małe litery i błędy gramatyczne — bez zmiany sensu, stylu, kolejności i bez dopisywania czegokolwiek (temperatura 0).
+- Odpowiedź nie jest wstawiana na ślepo: w oknie podglądu widzisz każdą zmienioną linię (stare → nowe, różnice zaznaczone kolorem), zaznaczasz, co zastosować, i klikasz **Zastosuj**. „Cofnij” przywraca stan sprzed korekty.
+- Poprawki **podejrzane** — zmieniające liczby, linki, tagi albo znaczniki formatowania (`**`, `*`, `~~`, `==`, `[ ]`) lub zmieniające ponad ~35% linii — są oznaczone ⚠ i domyślnie odznaczone.
+- Nie są wysyłane: tagi, daty i linie z tekstem Biblii (zawierają „UBG)”) — tekst UBG ma zostać bez zmian (CC BY-ND). Puste i wielowierszowe linie są pomijane.
+- Limit: ok. 120 000 znaków na jedną korektę (większe notatki sprawdzaj gałąź po gałęzi).
+
 ## Wersety biblijne (offline)
 
 W notatce wpisz `@` i namiar, np. `@J 3,16`, `@Ps 23,1-3`, `@1 Kor 13,4-7`, `@Rz 8,28.30` albo `@Ps 23` (cały rozdział).

@@ -1879,6 +1879,9 @@
           icon('chev'), 'Wątek'),
         h('button', { class: 'btn', type: 'button', title: `Tryb kazalnicy (ok. ${pulpitMinutes(node)} min)`, onclick: () => { const id = sheetCtx.id; commitSheet(); $('#sheet').close(); openPulpit(id); } },
           icon('pulpit'), 'Kazalnica')),
+      h('div', { class: 'stack', style: 'margin-top:.5rem' },
+        h('button', { class: 'btn', type: 'button', title: 'Korekta literówek i błędów w tej notatce i jej gałęziach (AI)', onclick: () => { const id = sheetCtx.id; commitSheet(); $('#sheet').close(); openProofDialog(id); } },
+          icon('check'), 'Sprawdź tekst (AI)')),
 
       h('div', { class: 'field' },
         h('span', { class: 'lbl' }, 'Struktura'),
@@ -3233,7 +3236,7 @@ ${nodes.map(note).join('\n')}
         : input.pdf
           ? [{ text: input.prompt }, { inline_data: { mime_type: 'application/pdf', data: input.pdf } }]
           : [{ text: input.prompt + '\n\n' + input.text }] }],
-      generationConfig: { temperature: 0.2, maxOutputTokens: 8192 },
+      generationConfig: { temperature: input.temp ?? 0.2, maxOutputTokens: 16384 },
     });
     let last = null;
     for (let mi = 0; mi < models.length; mi++) {
@@ -3277,7 +3280,7 @@ ${nodes.map(note).join('\n')}
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ model, stream: false,
         messages: [input.b64 ? { role: 'user', content: PHOTO_PROMPT, images: [input.b64] } : { role: 'user', content: input.prompt + '\n\n' + input.text }],
-        options: input.b64 ? { temperature: 0.2 } : { temperature: 0.2, num_ctx: Math.min(32768, Math.max(4096, Math.ceil(input.text.length / 2.5) + 2048)) } }),
+        options: input.b64 ? { temperature: 0.2 } : { temperature: input.temp ?? 0.2, num_ctx: Math.min(32768, Math.max(4096, Math.ceil(input.text.length / 2.5) + 2048)) } }),
     }, signal, `Nie można połączyć się z Ollamą pod ${base}. Sprawdź, czy działa, i ustaw OLLAMA_ORIGINS na adres tej aplikacji (np. https://ksus.github.io). Z telefonu „localhost” nie wskazuje komputera.`);
     const text = d && d.message && d.message.content ? String(d.message.content).trim() : '';
     if (!text) throw new Error('Ollama nie zwróciła tekstu — sprawdź, czy model obsługuje obrazy.');
@@ -3496,6 +3499,176 @@ ${nodes.map(note).join('\n')}
         h('button', { class: 'btn', type: 'button', onclick: () => dlg.close() }, 'Anuluj'),
         go)));
     dlg.showModal();
+  }
+
+  /* ================= Korekta tekstu (AI) =================
+     Okno notatki → „Sprawdź tekst (AI)”: cała notatka z gałęziami idzie do AI jako numerowane linie; model ma poprawić tylko literówki,
+     ortografię, interpunkcję i gramatykę. Odpowiedź nie jest wstawiana na ślepo: zmienione linie pokazują się w podglądzie (stare → nowe,
+     z zaznaczonymi różnicami), a użytkownik wybiera, które poprawki zastosować („Cofnij” przywraca stan). Poprawki podejrzane
+     (zmiana liczb, linków, znaczników formatowania albo zbyt duża zmiana treści) są domyślnie odznaczone i oznaczone ⚠.
+     Linie z tekstem Biblii (zawierają „UBG)”) nie są wysyłane — tekst UBG (CC BY-ND) ma zostać bez zmian. Tagi i daty nie są wysyłane. */
+  const PROOF_MAX = 120000;                      // znaków wysyłanych do modelu
+  const PROOF_PROMPT = [
+    'Jesteś korektorem języka polskiego. Poniżej jest notatka w postaci numerowanych linii w formacie "[numer] tekst".',
+    '',
+    'Zadanie: popraw WYŁĄCZNIE błędy: literówki, ortografię, interpunkcję, wielkie/małe litery, oczywiste błędy gramatyczne i odmiany oraz widoczne błędy rozpoznawania tekstu (np. rozbite lub sklejone wyrazy).',
+    '',
+    'Zasady:',
+    '- NIE zmieniaj sensu, słownictwa, stylu ani kolejności. NIE dopisuj, NIE usuwaj, NIE skracaj, NIE rozwijaj, NIE tłumacz, NIE łącz i NIE dziel linii.',
+    '- Zachowaj bez zmian znaczniki formatowania (**, *, ~~, ==, "[ ]", "[x]"), hashtagi, adresy URL, liczby, daty, odwołania biblijne (np. J 3,16) i cytaty.',
+    '- Nie poprawiaj stylu ani nie "ulepszaj" zdań, jeśli nie zawierają błędu. Fragmenty w innym języku popraw tylko pod kątem literówek w tym języku.',
+    '- Zwróć WSZYSTKIE linie, w tej samej kolejności i z tymi samymi numerami, w formacie "[numer] tekst". Linię bez błędów przepisz identycznie.',
+    '- Zwróć wyłącznie te linie: bez wstępu, komentarzy, wyjaśnień i bloków kodu.',
+    '',
+    'LINIE:',
+  ].join('\n');
+
+  const proofSkip = (t) => !t.trim() || /\n/.test(t) || / UBG\)/.test(t);
+
+  // różnice na poziomie słów: [['=', 'tekst'], ['-', 'stare'], ['+', 'nowe'], …]
+  function wordDiff(a, b) {
+    const ta = a.split(/(\s+)/).filter((x) => x !== ''), tb = b.split(/(\s+)/).filter((x) => x !== '');
+    const n = ta.length, m = tb.length;
+    const L = Array.from({ length: n + 1 }, () => new Uint16Array(m + 1));
+    for (let i = n - 1; i >= 0; i--) for (let j = m - 1; j >= 0; j--) L[i][j] = ta[i] === tb[j] ? L[i + 1][j + 1] + 1 : Math.max(L[i + 1][j], L[i][j + 1]);
+    const ops = []; const push = (t, x) => { if (ops.length && ops[ops.length - 1][0] === t) ops[ops.length - 1][1] += x; else ops.push([t, x]); };
+    let i = 0, j = 0;
+    while (i < n && j < m) {
+      if (ta[i] === tb[j]) { push('=', ta[i]); i++; j++; }
+      else if (L[i + 1][j] >= L[i][j + 1]) push('-', ta[i++]);
+      else push('+', tb[j++]);
+    }
+    while (i < n) push('-', ta[i++]);
+    while (j < m) push('+', tb[j++]);
+    return ops;
+  }
+
+  function editRatio(a, b) {                     // odległość Levenshteina / długość dłuższego tekstu
+    if (a === b) return 0;
+    let prev = Array.from({ length: b.length + 1 }, (_, j) => j);
+    for (let i = 1; i <= a.length; i++) {
+      const cur = [i];
+      for (let j = 1; j <= b.length; j++) cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+      prev = cur;
+    }
+    return prev[b.length] / Math.max(a.length, b.length, 1);
+  }
+
+  // „podpis” elementów, które korekta ma zostawić nietknięte: liczby, linki, hashtagi, znaczniki formatowania
+  const proofSig = (t) => [
+    (t.match(/https?:\/\/\S+|www\.\S+/g) || []).join('|'),
+    (t.match(/\d+/g) || []).join(','),
+    (t.match(/(^|\s)#[\p{L}\p{N}_-]+/gu) || []).map((x) => x.trim()).join('|'),
+    ['**', '~~', '==', '*'].map((k) => t.split(k).length - 1).join(','),
+    (/^\s*\[[ xX]\]/.exec(t) || [''])[0].toLowerCase(),
+  ].join('#');
+
+  function parseProof(raw, entries) {
+    let s = String(raw || '').replace(/\r\n?/g, '\n').replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
+    s = s.replace(/^```[a-z]*[ \t]*\n/i, '').replace(/\n```[ \t]*$/, '');
+    const got = new Map();
+    for (const line of s.split('\n')) {
+      const m = /^\s*\[(\d+)\][ \t]?(.*)$/.exec(line);
+      if (m && !got.has(+m[1])) got.set(+m[1], m[2].replace(/\s+$/, ''));
+    }
+    const changes = [];
+    for (const e of entries) {
+      if (!got.has(e.n)) continue;
+      const next = got.get(e.n), old = e.node.text;
+      if (!next.trim() || next.trim() === old.trim()) continue;
+      const ratio = editRatio(old, next);
+      const why = proofSig(old) !== proofSig(next) ? 'zmienia liczby, linki, tagi lub formatowanie' : ratio > 0.35 ? 'duża zmiana treści' : '';
+      changes.push({ id: e.node.id, old, next: next.trim(), ctx: e.ctx, why, ratio });
+    }
+    return { changes, returned: got.size, sent: entries.length };
+  }
+
+  const plPlural = (n, one, few, many) => (n === 1 ? one : (n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 10 || n % 100 >= 20)) ? few : many);
+
+  async function openProofDialog(id) {
+    const loc = locate(id); if (!loc) return;
+    let dlg = document.getElementById('proofDlg');
+    if (!dlg) {
+      dlg = h('dialog', { id: 'proofDlg', class: 'sheet', 'aria-label': 'Korekta tekstu' });
+      dlg.addEventListener('click', (e) => { if (e.target === dlg) dlg.close(); });
+      dlg.addEventListener('close', () => { if (photoCtrl) photoCtrl.abort(); });
+      document.body.append(dlg);
+    }
+    // spłaszczenie gałęzi: [{ n, node, ctx }]
+    const entries = []; let skipped = 0, n = 0;
+    const walk = (node, ctx) => {
+      if (proofSkip(node.text)) skipped++;
+      else entries.push({ n: ++n, node, ctx });
+      for (const c of node.children) walk(c, plain(node.text).slice(0, 40));
+    };
+    walk(loc.node, '');
+    const body = entries.map((e) => `[${e.n}] ${e.node.text}`).join('\n');
+
+    const head = h('div', { class: 'sheet-head' }, h('h2', {}, 'Sprawdzanie tekstu'),
+      h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Zamknij', onclick: () => dlg.close() }, icon('x')));
+    const status = h('p', { class: 'hint', role: 'status', 'aria-live': 'polite' });
+    const view = (...kids) => dlg.replaceChildren(h('div', { class: 'sheet-inner' }, head, ...kids));
+    const closeBtn = (label = 'Zamknij') => h('div', { class: 'btn-row', style: 'margin-top:.5rem' }, h('button', { class: 'btn', type: 'button', onclick: () => dlg.close() }, label));
+
+    if (!entries.length) { view(h('p', { class: 'hint' }, 'W tej notatce nie ma tekstu do sprawdzenia.'), closeBtn()); dlg.showModal(); return; }
+    if (body.length > PROOF_MAX) {
+      view(h('p', { class: 'hint', style: 'color:var(--danger)' }, `Notatka jest za duża do jednorazowej korekty (${body.length.toLocaleString('pl-PL')} znaków, limit ${PROOF_MAX.toLocaleString('pl-PL')}). Sprawdź osobno jej gałęzie.`), closeBtn());
+      dlg.showModal(); return;
+    }
+    status.textContent = `Sprawdzam ${entries.length} ${plPlural(entries.length, 'linię', 'linie', 'linii')} (${aiCfg.provider === 'ollama' ? 'Ollama' : 'Gemini'})… może to potrwać do minuty.`;
+    view(status, h('div', { class: 'btn-row', style: 'margin-top:.5rem' }, h('button', { class: 'btn', type: 'button', onclick: () => dlg.close() }, 'Anuluj')));
+    dlg.showModal();
+
+    photoCtrl = new AbortController();
+    const ctrl = photoCtrl, input = { text: body, prompt: PROOF_PROMPT, temp: 0 };
+    let res;
+    try {
+      const raw = aiCfg.provider === 'ollama' ? await askOllama(input, ctrl.signal) : await askGemini(input, ctrl.signal, (m) => { status.textContent = m; });
+      res = parseProof(raw, entries);
+    } catch (e) {
+      if (e && e.name === 'AbortError') return;
+      view(h('p', { class: 'hint', style: 'color:var(--danger)' }, e && e.message ? e.message : 'Nie udało się sprawdzić tekstu.'), closeBtn());
+      return;
+    }
+    renderProof(dlg, view, res, skipped);
+  }
+
+  function renderProof(dlg, view, res, skipped) {
+    const { changes } = res;
+    const notes = [];
+    if (res.returned < res.sent) notes.push(`Model zwrócił ${res.returned} z ${res.sent} linii — reszta została pominięta (bez zmian).`);
+    if (skipped) notes.push(`Pominięto ${skipped} ${plPlural(skipped, 'linię', 'linie', 'linii')} (puste, wielowierszowe lub z tekstem Biblii).`);
+    const info = notes.length ? h('p', { class: 'hint' }, notes.join(' ')) : null;
+    if (!changes.length) {
+      view(h('p', {}, 'Nie znaleziono błędów do poprawienia.'), info, h('div', { class: 'btn-row', style: 'margin-top:.5rem' }, h('button', { class: 'btn primary', type: 'button', onclick: () => dlg.close() }, 'Gotowe')));
+      return;
+    }
+    const sel = changes.map((c) => !c.why);
+    const apply = h('button', { class: 'btn primary', type: 'button' });
+    const refresh = () => { const k = sel.filter(Boolean).length; apply.replaceChildren(icon('check'), `Zastosuj (${k})`); apply.disabled = !k; };
+    const items = changes.map((c, i) => h('label', { class: 'pf-item' + (c.why ? ' warn' : '') },
+      h('input', { type: 'checkbox', checked: sel[i] ? '' : null, onchange: (e) => { sel[i] = e.target.checked; refresh(); } }),
+      h('span', { class: 'pf-body' },
+        c.ctx ? h('span', { class: 'pf-ctx' }, '↳ ' + c.ctx) : null,
+        h('span', { class: 'pf-old' }, wordDiff(c.old, c.next).filter(([t]) => t !== '+').map(([t, x]) => t === '-' ? h('span', { class: 'pf-del' }, x) : x)),
+        h('span', { class: 'pf-new' }, wordDiff(c.old, c.next).filter(([t]) => t !== '-').map(([t, x]) => t === '+' ? h('span', { class: 'pf-ins' }, x) : x)),
+        c.why ? h('span', { class: 'pf-warn' }, '⚠ ' + c.why + ' — domyślnie odznaczone') : null)));
+    apply.addEventListener('click', () => {
+      const pick = changes.filter((_, i) => sel[i]);
+      dlg.close();
+      destructive(`Zastosowano korektę: ${pick.length} ${plPlural(pick.length, 'zmiana', 'zmiany', 'zmian')}`, () => {
+        for (const c of pick) { const l = locate(c.id); if (l && l.node.text === c.old) l.node.text = c.next; }
+      });
+    });
+    view(
+      h('p', { class: 'hint', style: 'margin-top:0' }, `Znaleziono poprawki: ${changes.length}. Zaznacz te, które chcesz zastosować — tekst zmieni się tylko w zaznaczonych liniach.`),
+      info,
+      h('div', { class: 'pf-list' }, items),
+      h('div', { class: 'two pair', style: 'margin-top:.5rem' },
+        h('button', { class: 'btn', type: 'button', onclick: () => { sel.fill(true); items.forEach((it) => { it.querySelector('input').checked = true; }); refresh(); } }, 'Zaznacz wszystkie'),
+        h('button', { class: 'btn', type: 'button', onclick: () => { sel.fill(false); items.forEach((it) => { it.querySelector('input').checked = false; }); refresh(); } }, 'Odznacz wszystkie')),
+      h('div', { class: 'btn-row', style: 'margin-top:.5rem' }, h('button', { class: 'btn', type: 'button', onclick: () => dlg.close() }, 'Anuluj'), apply));
+    refresh();
   }
 
   /* ================= Tryb kazalnicy =================

@@ -723,3 +723,24 @@ select.grp-select { appearance: none; -webkit-appearance: none; text-align: cent
 /* Notatka ze zdjęcia */
 .photo-prev { display: block; max-width: 100%; max-height: 38dvh; margin: .6rem auto 0; border-radius: .8rem; border: 1px solid var(--line); object-fit: contain; }
 .photo-prev[hidden] { display: none; }
+
+/* Notatka z tekstu (AI): pole tekstu na całą szerokość */
+#textDlg textarea {
+  display: block; width: 100%; min-height: 30dvh; max-height: 55dvh; padding: .6rem .8rem; border-radius: .8rem;
+  border: 1px solid var(--line); background: var(--bg); color: inherit; font: inherit; font-size: max(16px, 1rem);
+  line-height: 1.45; resize: vertical;
+}
+
+/* Korekta tekstu (AI): lista poprawek */
+.pf-list { max-height: 52dvh; overflow-y: auto; border: 1px solid var(--line); border-radius: .8rem; }
+.pf-item { display: flex; gap: .6rem; align-items: flex-start; padding: .6rem .7rem; border-bottom: 1px solid var(--line); cursor: pointer; }
+.pf-item:last-child { border-bottom: 0; }
+.pf-item input { flex: none; width: 1.25rem; height: 1.25rem; margin-top: .15rem; }
+.pf-body { display: block; min-width: 0; flex: 1; overflow-wrap: anywhere; line-height: 1.4; }
+.pf-body > span { display: block; }
+.pf-ctx { font-size: .75rem; color: var(--muted); margin-bottom: .15rem; }
+.pf-old { color: var(--muted); font-size: .9em; }
+.pf-new { margin-top: .1rem; }
+.pf-del { background: rgba(220, 60, 60, .2); text-decoration: line-through; border-radius: .2em; }
+.pf-ins { background: rgba(46, 160, 67, .25); border-radius: .2em; }
+.pf-warn { margin-top: .25rem; font-size: .78rem; color: var(--danger); }
