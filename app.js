@@ -1882,6 +1882,9 @@
       h('div', { class: 'stack', style: 'margin-top:.5rem' },
         h('button', { class: 'btn', type: 'button', title: 'Korekta literówek i błędów w tej notatce i jej gałęziach (AI)', onclick: () => { const id = sheetCtx.id; commitSheet(); $('#sheet').close(); openProofDialog(id); } },
           icon('check'), 'Sprawdź tekst (AI)')),
+      (isRoot && isStudyNode(node) && studyInfo(node)) ? h('div', { class: 'two pair', style: 'margin-top:.5rem' },
+        h('button', { class: 'btn', type: 'button', title: 'Wstępnie uzupełnij Zobacz i Zrozum na podstawie tekstu (AI)', onclick: () => { const id = sheetCtx.id; commitSheet(); $('#sheet').close(); openStudyFillDialog(id); } }, icon('book'), 'Uzupełnij (AI)'),
+        h('button', { class: 'btn', type: 'button', title: 'Usuń znaczniki 🤖 ze szkiców AI w tym studium', disabled: !countAiDrafts(node), onclick: () => approveAiDrafts(sheetCtx.id) }, icon('check'), 'Zatwierdź 🤖')) : null,
 
       h('div', { class: 'field' },
         h('span', { class: 'lbl' }, 'Struktura'),
@@ -2912,6 +2915,8 @@ ${nodes.map(note).join('\n')}
   };
   const STUDY_STAGES = Object.keys(STUDY_TEMPLATE);
   const isVerseNode = (n) => /^(„|\[\d+\]\s)/.test(n.text);
+  const AI_MARK = '🤖 ';                         // wpisy wygenerowane przez AI (szkice) — nie liczą się do postępu, dopóki nie zostaną zatwierdzone
+  const isAiDraft = (n) => n.text.startsWith('🤖');
 
   // null, jeśli notatka nie jest studium 3xZ; inaczej postęp: pozycja jest „zrobiona”, gdy ma odpowiedź (podwęzeł) albo odhaczone zadanie
   function studyInfo(root) {
@@ -2921,7 +2926,7 @@ ${nodes.map(note).join('\n')}
       const node = root.children.find((c) => c.text.trim().toLowerCase() === name.toLowerCase());
       if (!node) return null;
       const items = node.children.filter((c) => !isVerseNode(c));
-      const done = items.filter((c) => { const t = taskOf(c.text); return t ? t.done : c.children.length > 0; }).length;
+      const done = items.filter((c) => { const t = taskOf(c.text); return t ? t.done : c.children.some((x) => !isAiDraft(x)); }).length;
       stages.push({ name, node, items, done, total: items.length });
     }
     const done = stages.reduce((a, x) => a + x.done, 0), total = stages.reduce((a, x) => a + x.total, 0);
@@ -3003,6 +3008,7 @@ ${nodes.map(note).join('\n')}
     document.body.append(dlg);
     const input = h('input', { type: 'text', placeholder: 'Np. Rz 8,28-30 lub temat', autocomplete: 'off', autocapitalize: 'sentences', enterkeyhint: 'go', maxlength: '120', 'aria-label': 'Fragment Pisma lub temat' });
     const create = async () => { const n = await createStudy(input.value); if (n) dlg.close(); };
+    const createFill = async () => { const n = await createStudy(input.value); if (n) { dlg.close(); openStudyFillDialog(n.id); } };
     input.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); create(); } });
     const dyn = h('div', {});
 
@@ -3038,6 +3044,7 @@ ${nodes.map(note).join('\n')}
       h('div', { class: 'section' },
         h('h3', {}, 'Nowe studium'),
         h('div', { class: 'study-new' }, input, h('button', { class: 'btn primary', type: 'button', onclick: create }, 'Utwórz')),
+        h('div', { class: 'stack', style: 'margin-top:.5rem' }, h('button', { class: 'btn', type: 'button', title: 'Utwórz studium i wstępnie uzupełnij Zobacz i Zrozum (AI)', onclick: createFill }, icon('book'), 'Utwórz i uzupełnij (AI)')),
         h('p', { class: 'hint' }, 'Zobacz (co mówi tekst) → Zrozum (co znaczy) → Zastosuj (co zmieniam). Przy wersetach tekst UBG wstawi się sam; pytania możesz dowolnie zmieniać.')),
       dyn));
     dlg.addEventListener('click', (e) => { if (e.target === dlg) dlg.close(); });
@@ -3284,7 +3291,7 @@ ${nodes.map(note).join('\n')}
         : input.pdf
           ? [{ text: input.prompt }, { inline_data: { mime_type: 'application/pdf', data: input.pdf } }]
           : [{ text: input.prompt + '\n\n' + input.text }] }],
-      generationConfig: { temperature: input.temp ?? 0.2, maxOutputTokens: 16384 },
+      generationConfig: { temperature: input.temp ?? 0.2, maxOutputTokens: 16384, ...(input.json ? { responseMimeType: 'application/json' } : {}) },
     });
     let last = null;
     for (let mi = 0; mi < models.length; mi++) {
@@ -3326,7 +3333,7 @@ ${nodes.map(note).join('\n')}
     const d = await aiFetchJson(base + '/api/chat', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ model, stream: false,
+      body: JSON.stringify({ model, stream: false, ...(input.json ? { format: 'json' } : {}),
         messages: [input.b64 ? { role: 'user', content: PHOTO_PROMPT, images: [input.b64] } : { role: 'user', content: input.prompt + '\n\n' + input.text }],
         options: input.b64 ? { temperature: 0.2 } : { temperature: input.temp ?? 0.2, num_ctx: Math.min(32768, Math.max(4096, Math.ceil(input.text.length / 2.5) + 2048)) } }),
     }, signal, `Nie można połączyć się z Ollamą pod ${base}. Sprawdź, czy działa, i ustaw OLLAMA_ORIGINS na adres tej aplikacji (np. https://ksus.github.io). Z telefonu „localhost” nie wskazuje komputera.`);
@@ -3715,6 +3722,179 @@ ${nodes.map(note).join('\n')}
       h('div', { class: 'two pair', style: 'margin-top:.5rem' },
         h('button', { class: 'btn', type: 'button', onclick: () => { sel.fill(true); items.forEach((it) => { it.querySelector('input').checked = true; }); refresh(); } }, 'Zaznacz wszystkie'),
         h('button', { class: 'btn', type: 'button', onclick: () => { sel.fill(false); items.forEach((it) => { it.querySelector('input').checked = false; }); refresh(); } }, 'Odznacz wszystkie')),
+      h('div', { class: 'btn-row', style: 'margin-top:.5rem' }, h('button', { class: 'btn', type: 'button', onclick: () => dlg.close() }, 'Anuluj'), apply));
+    refresh();
+  }
+
+  /* ================= Uzupełnianie studium 3xZ (AI) =================
+     „Uzupełnij (AI)” w oknie notatki studium (albo „Utwórz i uzupełnij (AI)” przy zakładaniu): model dostaje tekst fragmentu z UBG
+     wraz z kontekstem (cały rozdział + sąsiednie wersety), więc opiera się na tekście, nie na pamięci.
+     • Zobacz: obserwacje z tekstu (kto mówi i do kogo, powtarzające się słowa, kontekst).
+     • Zrozum: znaczenie dla pierwszych odbiorców, czego uczy o Bogu, miejsca paralelne — odwołania są SPRAWDZANE offline w ubg.json
+       (nieistniejące odpadają), a do studium trafia prawdziwy tekst UBG.
+     • Zastosuj: tylko 2–3 pytania do przemyślenia — odpowiedzi i działania zostają po stronie człowieka.
+     Wszystko pokazuje się w podglądzie (wybór pozycji), a wpisy AI mają znacznik „🤖”: nie liczą się do postępu studium, dopóki ich
+     nie zatwierdzisz (okno notatki studium → „Zatwierdź 🤖”, usuwa znaczniki). Ponowne uzupełnienie zastępuje tylko poprzednie szkice 🤖. */
+  const STUDY_PROMPT = [
+    'Pomagasz w osobistym studium Biblii metodą Zobacz – Zrozum – Zastosuj. Poniżej jest fragment z Uwspółcześnionej Biblii Gdańskiej wraz z kontekstem (cały rozdział oraz sąsiednie wersety).',
+    '',
+    'Zasady:',
+    '- Opieraj się na podanym tekście i na powszechnie uznanej wiedzy o Biblii (tło historyczne, znaczenie słów w językach oryginalnych). Niczego nie zmyślaj: jeśli czegoś nie da się rzetelnie ustalić, pomiń tę pozycję (zwróć pustą listę).',
+    '- Zobacz = wyłącznie obserwacje z tekstu: kto mówi i do kogo, jakie słowa lub pojęcia się powtarzają (podawaj je w cudzysłowie, tak jak w tekście), co dzieje się przed fragmentem i po nim.',
+    '- Zrozum = znaczenie dla pierwszych odbiorców, czego fragment uczy o Bogu, miejsca paralelne.',
+    '- Miejsca paralelne: podaj TYLKO dokładne odwołania w polskim skrócie, np. "Rz 5,8" albo "Flp 1,6" (najwyżej 5; bez cytowania treści i bez odwołania do samego opracowywanego fragmentu).',
+    '- Zastosuj = tylko 2–3 pytania do osobistego przemyślenia. NIE podawaj gotowych odpowiedzi ani poleceń.',
+    '- Gdy fragment bywa różnie rozumiany, zaznacz to krótko (np. "bywa też rozumiane jako …"); nie narzucaj jednej tradycji.',
+    '- Pisz po polsku, zwięźle: każdy punkt to jedno zdanie lub krótkie hasło (do ok. 200 znaków), najwyżej 5 punktów na pozycję. Bez nagłówków, numeracji i formatowania.',
+    '',
+    'Zwróć WYŁĄCZNIE JSON dokładnie w tym schemacie (wartości to listy tekstów):',
+    '{"zobacz":{"kto":[],"slowa":[],"kontekst":[]},"zrozum":{"odbiorcy":[],"bog":[],"paralele":[]},"zastosuj":{"pytania":[]}}',
+    '',
+    'DANE:',
+  ].join('\n');
+
+  // pozycje szablonu (STUDY_TEMPLATE) ↔ klucze w odpowiedzi modelu
+  const SF_PLAN = [
+    { stage: 'Zobacz', idx: 0, key: 'kto' }, { stage: 'Zobacz', idx: 1, key: 'slowa' }, { stage: 'Zobacz', idx: 2, key: 'kontekst' },
+    { stage: 'Zrozum', idx: 0, key: 'odbiorcy' }, { stage: 'Zrozum', idx: 1, key: 'bog' }, { stage: 'Zrozum', idx: 2, key: 'paralele' },
+    { stage: 'Zastosuj', idx: 0, key: 'pytania' },
+  ];
+
+  // Fragment studium z tytułu („Studium: Rz 8,28-30”) → tekst do wysłania (fragment + kontekst) i kontrola własna odwołań; null = to nie fragment Pisma
+  function studyPassage(root) {
+    const label = plain(root.text).replace(/^Studium:\s*/i, '').trim();
+    const m = /^((?:[1-3]\s?)?\p{L}+\.?)\s*(\d+)(?:\s*[,:]\s*([\d\s.;\-–]+))?$/u.exec(label);
+    if (!m) return null;
+    const id = bibleBookId(m[1]); if (!id) return null;
+    const book = bibleData.books[id], ci = +m[2] - 1, ch = book.c[ci]; if (!ch) return null;
+    const nums = [];
+    if (!m[3]) for (let i = 1; i <= ch.length; i++) nums.push(i);
+    else for (const part of m[3].split(/[.;]/)) {
+      const k = part.match(/(\d+)(?:\s*[-–]\s*(\d+))?/); if (!k) return null;
+      const a = +k[1], b = k[2] ? +k[2] : a;
+      if (a < 1 || b < a || b > ch.length) return null;
+      for (let i = a; i <= b; i++) nums.push(i);
+    }
+    if (!nums.length) return null;
+    const fmt = (arr, from) => arr.map((t, i) => `[${from + i}] ${t}`).join('\n');
+    const prev = book.c[ci - 1], next = book.c[ci + 1];
+    let text = `OPRACOWYWANY FRAGMENT: ${label}\n${nums.map((n) => `[${n}] ${ch[n - 1]}`).join('\n')}\n\nKONTEKST — PEŁNY ROZDZIAŁ ${book.a} ${m[2]}:\n${fmt(ch, 1)}`;
+    if (prev) { const k = Math.min(6, prev.length); text += `\n\nKONTEKST — KONIEC POPRZEDNIEGO ROZDZIAŁU (${book.a} ${ci}):\n${fmt(prev.slice(-k), prev.length - k + 1)}`; }
+    if (next) text += `\n\nKONTEKST — POCZĄTEK NASTĘPNEGO ROZDZIAŁU (${book.a} ${ci + 2}):\n${fmt(next.slice(0, 6), 1)}`;
+    return { label, text, self: bibleLookup(m[1], m[2], m[3] ? m[3].trim() : undefined) };
+  }
+
+  function parseStudyJson(raw) {
+    const bad = () => new Error('Model nie zwrócił poprawnych danych (JSON) — spróbuj ponownie.');
+    let s = String(raw || '').replace(/<think>[\s\S]*?<\/think>/gi, '').trim().replace(/^```[a-z]*\s*/i, '').replace(/```\s*$/, '');
+    const a = s.indexOf('{'), b = s.lastIndexOf('}');
+    if (a < 0 || b < a) throw bad();
+    try { return JSON.parse(s.slice(a, b + 1)); } catch (e) { throw bad(); }
+  }
+  const sfList = (v) => (Array.isArray(v) ? v : typeof v === 'string' ? [v] : [])
+    .map((x) => String(x == null ? '' : x).replace(/\s+/g, ' ').replace(/^[-*•]\s+/, '').trim()).filter(Boolean).slice(0, 6).map((x) => x.slice(0, 400));
+
+  // odpowiedź modelu → plan: [{ stage, idx, q, bullets: [{ text, nodes[] }] }]; odwołania paralelne weryfikowane w UBG
+  function buildStudyPlan(json, self) {
+    const plan = []; let rejected = 0;
+    for (const e of SF_PLAN) {
+      const raw = sfList(json && json[e.stage.toLowerCase()] && json[e.stage.toLowerCase()][e.key]);
+      let bullets;
+      if (e.key === 'paralele') {
+        bullets = []; const seen = new Set();
+        for (const ref of raw.slice(0, 8)) {
+          const m = new RegExp('^' + VERSE_RE_SRC + '$', 'u').exec('@' + ref.replace(/[„”"“]/g, '').trim());
+          const res = m ? bibleLookup(m[1], m[2], m[3]) : null;
+          if (!res) { rejected++; continue; }
+          if (res === self || seen.has(res)) continue;
+          seen.add(res);
+          bullets.push({ text: res, nodes: splitVerseText(res) });
+          if (bullets.length >= 5) break;
+        }
+      } else bullets = raw.map((t) => ({ text: t, nodes: [t] }));
+      if (bullets.length) plan.push({ stage: e.stage, idx: e.idx, q: STUDY_TEMPLATE[e.stage][e.idx], bullets });
+    }
+    return { plan, rejected };
+  }
+
+  const countAiDrafts = (n) => n.children.reduce((s, c) => s + (isAiDraft(c) ? 1 : 0) + countAiDrafts(c), 0);
+  function stripAiMarks(n) { let k = 0; for (const c of n.children) { if (isAiDraft(c)) { c.text = c.text.replace(/^🤖\s*/, ''); k++; } k += stripAiMarks(c); } return k; }
+
+  function approveAiDrafts(rootId) {
+    commitSheet(); $('#sheet').close();
+    const l = locate(rootId); if (!l) return;
+    const n = countAiDrafts(l.node);
+    if (!n) { toast('Brak szkiców AI do zatwierdzenia.'); return; }
+    destructive(`Zatwierdzono szkice AI: ${n}`, () => { const x = locate(rootId); if (x) stripAiMarks(x.node); });
+  }
+
+  function applyStudyPlan(rootId, entries) {
+    const l = locate(rootId); const si = l && studyInfo(l.node); if (!si) return;
+    for (const e of entries) {
+      const stage = si.stages.find((x) => x.name === e.stage).node;
+      let item = stage.children.find((c) => c.text === e.q) || stage.children.filter((c) => !isVerseNode(c))[e.idx];
+      if (!item) { item = makeNode(e.q); stage.children.push(item); }
+      item.children = item.children.filter((c) => !isAiDraft(c));        // ponowne uzupełnienie zastępuje tylko stare szkice AI
+      for (const b of e.bullets) for (const t of b.nodes) item.children.push(makeNode(AI_MARK + t));
+      item.collapsed = false; stage.collapsed = false;
+    }
+  }
+
+  async function openStudyFillDialog(rootId) {
+    const loc = locate(rootId); if (!loc) return;
+    const si = studyInfo(loc.node);
+    if (!si) { toast('To nie jest studium 3xZ.'); return; }
+    let dlg = document.getElementById('studyFillDlg');
+    if (!dlg) {
+      dlg = h('dialog', { id: 'studyFillDlg', class: 'sheet', 'aria-label': 'Uzupełnianie studium' });
+      dlg.addEventListener('click', (e) => { if (e.target === dlg) dlg.close(); });
+      dlg.addEventListener('close', () => { if (photoCtrl) photoCtrl.abort(); });
+      document.body.append(dlg);
+    }
+    const head = h('div', { class: 'sheet-head' }, h('h2', {}, 'Uzupełnij studium (AI)'),
+      h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Zamknij', onclick: () => dlg.close() }, icon('x')));
+    const view = (...kids) => dlg.replaceChildren(h('div', { class: 'sheet-inner' }, head, ...kids));
+    const err = (m) => view(h('p', { class: 'hint', style: 'color:var(--danger)' }, m), h('div', { class: 'btn-row', style: 'margin-top:.5rem' }, h('button', { class: 'btn', type: 'button', onclick: () => dlg.close() }, 'Zamknij')));
+    const status = h('p', { class: 'hint', role: 'status', 'aria-live': 'polite' }, 'Pobieram tekst fragmentu…');
+    view(status, h('div', { class: 'btn-row', style: 'margin-top:.5rem' }, h('button', { class: 'btn', type: 'button', onclick: () => dlg.close() }, 'Anuluj')));
+    dlg.showModal();
+
+    try { await ensureBible(); } catch (e) { err('Nie udało się wczytać tekstu Biblii — przy pierwszym użyciu potrzebne jest połączenie z internetem.'); return; }
+    const psg = studyPassage(loc.node);
+    if (!psg) { err('To studium nie ma wskazanego fragmentu Pisma (np. „Studium: Rz 8,28-30”), więc AI nie ma tekstu, na którym mogłoby pracować. Utwórz studium z odwołaniem biblijnym.'); return; }
+    status.textContent = `Opracowuję ${psg.label} (${aiCfg.provider === 'ollama' ? 'Ollama' : 'Gemini'})… może to potrwać do minuty.`;
+
+    photoCtrl = new AbortController();
+    const ctrl = photoCtrl, input = { text: psg.text, prompt: STUDY_PROMPT, temp: 0.3, json: true };
+    let built;
+    try {
+      const raw = aiCfg.provider === 'ollama' ? await askOllama(input, ctrl.signal) : await askGemini(input, ctrl.signal, (m) => { status.textContent = m; });
+      built = buildStudyPlan(parseStudyJson(raw), psg.self);
+    } catch (e) {
+      if (e && e.name === 'AbortError') return;
+      err(e && e.message ? e.message : 'Nie udało się uzupełnić studium.');
+      return;
+    }
+    const { plan, rejected } = built;
+    if (!plan.length) { err('Model nie zwrócił nic do dodania — spróbuj ponownie.'); return; }
+
+    const sel = plan.map(() => true);
+    const apply = h('button', { class: 'btn primary', type: 'button' });
+    const refresh = () => { const k = sel.filter(Boolean).length; apply.replaceChildren(icon('check'), `Dodaj do studium (${k})`); apply.disabled = !k; };
+    const items = plan.map((e, i) => h('label', { class: 'pf-item' },
+      h('input', { type: 'checkbox', checked: '', onchange: (ev) => { sel[i] = ev.target.checked; refresh(); } }),
+      h('span', { class: 'pf-body' },
+        h('span', { class: 'pf-ctx' }, `${e.stage} · ${e.q.replace(/^\[[ xX]\]\s*/, '')}`),
+        h('ul', { class: 'sf-ul' }, e.bullets.map((b) => h('li', {}, b.text.length > 220 ? b.text.slice(0, 220) + '…' : b.text))))));
+    apply.addEventListener('click', () => {
+      const pick = plan.filter((_, i) => sel[i]);
+      dlg.close();
+      destructive(`Uzupełniono studium (AI): ${pick.length} ${plPlural(pick.length, 'pozycja', 'pozycje', 'pozycji')}`, () => applyStudyPlan(rootId, pick));
+    });
+    view(
+      h('p', { class: 'hint', style: 'margin-top:0' }, `Propozycje do: ${psg.label}. Zaznacz pozycje, które dodać do studium. Wpisy dostaną znacznik 🤖 (szkic AI) i nie będą liczyć się do postępu, dopóki ich nie zatwierdzisz w oknie notatki studium („Zatwierdź 🤖”).`),
+      rejected ? h('p', { class: 'hint' }, `Odrzucono ${rejected} ${plPlural(rejected, 'odwołanie', 'odwołania', 'odwołań')} do miejsc, których nie ma w UBG.`) : null,
+      h('div', { class: 'pf-list' }, items),
       h('div', { class: 'btn-row', style: 'margin-top:.5rem' }, h('button', { class: 'btn', type: 'button', onclick: () => dlg.close() }, 'Anuluj'), apply));
     refresh();
   }

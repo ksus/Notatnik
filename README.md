@@ -133,6 +133,15 @@ Dotknij notatki (lub podwęzła) → **Sprawdź tekst (AI)**: cała notatka raze
 - Nie są wysyłane: tagi, daty i linie z tekstem Biblii (zawierają „UBG)”) — tekst UBG ma zostać bez zmian (CC BY-ND). Puste i wielowierszowe linie są pomijane.
 - Limit: ok. 120 000 znaków na jedną korektę (większe notatki sprawdzaj gałąź po gałęzi).
 
+## Uzupełnianie studium 3xZ (AI)
+
+Dwa wejścia: w oknie **Studium Biblii (3xZ)** przycisk **Utwórz i uzupełnij (AI)** albo w oknie notatki istniejącego studium (dotknij tytułu) **Uzupełnij (AI)**. Wymaga, żeby tytuł studium wskazywał fragment Pisma (np. „Studium: Rz 8,28-30”). Do modelu idzie tekst fragmentu z UBG **wraz z kontekstem** (cały rozdział oraz po kilka wersetów z poprzedniego i następnego), więc odpowiedzi opierają się na tekście.
+- **Zobacz:** obserwacje z tekstu — kto mówi i do kogo, powtarzające się słowa, co przed i po.
+- **Zrozum:** znaczenie dla pierwszych odbiorców, czego uczy o Bogu, miejsca paralelne. Odwołania paralelne są **sprawdzane offline w `ubg.json`**: nieistniejące odpadają (aplikacja podaje ich liczbę), a do studium trafia prawdziwy tekst UBG (bez powtórek i bez samego opracowywanego fragmentu).
+- **Zastosuj:** tylko 2–3 pytania do przemyślenia, jako podpunkty pierwszej pozycji — odpowiedzi i działania zostają po Twojej stronie.
+- Propozycje pokazują się w podglądzie (zaznaczasz pozycje do dodania). Wpisy AI mają znacznik **🤖** i **nie liczą się do postępu** studium, dopóki ich nie zatwierdzisz: okno notatki studium → **Zatwierdź 🤖** (usuwa znaczniki; „Cofnij” działa). Ponowne uzupełnienie zastępuje tylko poprzednie szkice 🤖, nie dotyka Twoich wpisów.
+- Model dostaje polecenie, by niczego nie zmyślał, zaznaczał różne rozumienia fragmentu i nie narzucał jednej tradycji; mimo to traktuj wpisy jako szkic do sprawdzenia. Odpowiedź przychodzi w trybie JSON (Gemini: `responseMimeType`, Ollama: `format: json`).
+
 ## Wersety biblijne (offline)
 
 W notatce wpisz `@` i namiar, np. `@J 3,16`, `@Ps 23,1-3`, `@1 Kor 13,4-7`, `@Rz 8,28.30` albo `@Ps 23` (cały rozdział).
