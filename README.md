@@ -142,6 +142,15 @@ Dwa wejścia: w oknie **Studium Biblii (3xZ)** przycisk **Utwórz i uzupełnij (
 - Propozycje pokazują się w podglądzie (zaznaczasz pozycje do dodania). Wpisy AI mają znacznik **🤖** i **nie liczą się do postępu** studium, dopóki ich nie zatwierdzisz: okno notatki studium → **Zatwierdź 🤖** (usuwa znaczniki; „Cofnij” działa). Ponowne uzupełnienie zastępuje tylko poprzednie szkice 🤖, nie dotyka Twoich wpisów.
 - Model dostaje polecenie, by niczego nie zmyślał, zaznaczał różne rozumienia fragmentu i nie narzucał jednej tradycji; mimo to traktuj wpisy jako szkic do sprawdzenia. Odpowiedź przychodzi w trybie JSON (Gemini: `responseMimeType`, Ollama: `format: json`).
 
+## Pomoc przy kazaniu: wygładzanie stylu (AI)
+
+Dotknij notatki (lub podwęzła) → **Wygładź styl**. Dla autorów, którzy na telefonie notują krótko, hasłami: AI wygładza **wyłącznie sformułowania** — nie dodaje myśli, przykładów, cytatów ani odwołań, nie usuwa niczego, nie zmienia sensu ani kolejności; zostawia słownictwo teologiczne, nazwy własne, liczby, odwołania biblijne, cytaty w „…”, linki, tagi i znaczniki formatowania. Jedna linia wejściowa = jedna linia wyjściowa (model widzi też poziom w drzewie i sąsiednie linie, ale tylko by zrozumieć sens). Trzy tryby (wybór jest zapamiętywany):
+- **Lekko** — zostawia jak najwięcej Twoich słów; poprawia płynność, szyk, powtórzenia, dopisuje spójniki. Hasła zostają hasłami.
+- **Pełne zdania** — hasła i równoważniki zdań zamienia na pełne zdania, wyłącznie z informacji z danej linii.
+- **Do mówienia** — krótsze zdania, naturalny język mówiony, bez zwrotów do słuchaczy i bez retoryki.
+
+Działa tak samo jak „Sprawdź tekst”: podgląd każdej zmiany (stare → nowe, różnice zaznaczone), wybierasz, co zastosować, „Cofnij” przywraca stan. Zmiany podejrzane są ⚠ i domyślnie odznaczone: zmiana liczb, linków, tagów lub formatowania oraz wyraźne wydłużenie albo skrócenie linii (limity zależą od trybu — to wykrywa dopisywanie i gubienie treści). Nie są wysyłane linie z tekstem Biblii (UBG). Dostawca i klucz jak przy zdjęciu (Ustawienia → *Zdjęcia i AI*); tekst notatek idzie do Google (Gemini) albo zostaje na komputerze (Ollama). Limit jak przy korekcie: ok. 120 000 znaków.
+
 ## Wersety biblijne (offline)
 
 W notatce wpisz `@` i namiar, np. `@J 3,16`, `@Ps 23,1-3`, `@1 Kor 13,4-7`, `@Rz 8,28.30` albo `@Ps 23` (cały rozdział).

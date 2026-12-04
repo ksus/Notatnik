@@ -72,6 +72,7 @@
     download: '<path d="M12 4v11M7 10l5 5 5-5M5 20h14"/>',
     upload: '<path d="M12 16V5M7 10l5-5 5 5M5 20h14"/>',
     file: '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M9 13h6M9 17h6"/>',
+    pen: '<path d="M4 20l4-1 11-11a2.1 2.1 0 0 0-3-3L5 16l-1 4z"/><path d="M14 7l3 3"/>',
     camera: '<path d="M4 8h3l2-3h6l2 3h3a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1z"/><circle cx="12" cy="13.5" r="3.5"/>',
     pulpit: '<path d="M4 4h16v10H4z"/><path d="M12 14v6M8 20h8"/>',
     play: '<path d="M7 4.5v15l12-7.5z"/>',
@@ -1879,9 +1880,11 @@
           icon('chev'), 'Wątek'),
         h('button', { class: 'btn', type: 'button', title: `Tryb kazalnicy (ok. ${pulpitMinutes(node)} min)`, onclick: () => { const id = sheetCtx.id; commitSheet(); $('#sheet').close(); openPulpit(id); } },
           icon('pulpit'), 'Kazalnica')),
-      h('div', { class: 'stack', style: 'margin-top:.5rem' },
+      h('div', { class: 'two pair', style: 'margin-top:.5rem' },
         h('button', { class: 'btn', type: 'button', title: 'Korekta literówek i błędów w tej notatce i jej gałęziach (AI)', onclick: () => { const id = sheetCtx.id; commitSheet(); $('#sheet').close(); openProofDialog(id); } },
-          icon('check'), 'Sprawdź tekst (AI)')),
+          icon('check'), 'Sprawdź tekst'),
+        h('button', { class: 'btn', type: 'button', title: 'Wygładzanie stylu zdań bez zmiany treści (AI)', onclick: () => { const id = sheetCtx.id; commitSheet(); $('#sheet').close(); openStyleDialog(id); } },
+          icon('pen'), 'Wygładź styl')),
       (isRoot && isStudyNode(node) && studyInfo(node)) ? h('div', { class: 'two pair', style: 'margin-top:.5rem' },
         h('button', { class: 'btn', type: 'button', title: 'Wstępnie uzupełnij Zobacz i Zrozum na podstawie tekstu (AI)', onclick: () => { const id = sheetCtx.id; commitSheet(); $('#sheet').close(); openStudyFillDialog(id); } }, icon('book'), 'Uzupełnij (AI)'),
         h('button', { class: 'btn', type: 'button', title: 'Usuń znaczniki 🤖 ze szkiców AI w tym studium', disabled: !countAiDrafts(node), onclick: () => approveAiDrafts(sheetCtx.id) }, icon('check'), 'Zatwierdź 🤖')) : null,
@@ -3200,7 +3203,7 @@ ${nodes.map(note).join('\n')}
      Dostawcy: Gemini API (klucz użytkownika) lub Ollama na komputerze (model wizyjny, adres lokalny).
      Ustawienia (w tym klucz API) są w osobnym kluczu localStorage — nie wchodzą do eksportu .md, kopii ani Dropboxa. */
   const AI_KEY = 'drzewko.ai.v1';
-  const AI_DEFAULT = { provider: 'gemini', gKey: '', gModel: 'gemini-flash-lite-latest', fallback: true, oUrl: 'http://localhost:11434', oModel: 'qwen2.5vl' };
+  const AI_DEFAULT = { provider: 'gemini', gKey: '', gModel: 'gemini-flash-lite-latest', fallback: true, styleMode: 'light', oUrl: 'http://localhost:11434', oModel: 'qwen2.5vl' };
   const aiCfg = { ...AI_DEFAULT };
   try { Object.assign(aiCfg, JSON.parse(localStorage.getItem(AI_KEY) || '{}')); } catch (e) { /* ignoruj */ }
   if (!['gemini', 'ollama'].includes(aiCfg.provider)) aiCfg.provider = 'gemini';
@@ -3618,7 +3621,8 @@ ${nodes.map(note).join('\n')}
     (/^\s*\[[ xX]\]/.exec(t) || [''])[0].toLowerCase(),
   ].join('#');
 
-  function parseProof(raw, entries) {
+  const proofGuard = (old, next) => (proofSig(old) !== proofSig(next) ? 'zmienia liczby, linki, tagi lub formatowanie' : editRatio(old, next) > 0.35 ? 'duża zmiana treści' : '');
+  function parseProof(raw, entries, guard = proofGuard) {
     let s = String(raw || '').replace(/\r\n?/g, '\n').replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
     s = s.replace(/^```[a-z]*[ \t]*\n/i, '').replace(/\n```[ \t]*$/, '');
     const got = new Map();
@@ -3629,73 +3633,86 @@ ${nodes.map(note).join('\n')}
     const changes = [];
     for (const e of entries) {
       if (!got.has(e.n)) continue;
-      const next = got.get(e.n), old = e.node.text;
-      if (!next.trim() || next.trim() === old.trim()) continue;
-      const ratio = editRatio(old, next);
-      const why = proofSig(old) !== proofSig(next) ? 'zmienia liczby, linki, tagi lub formatowanie' : ratio > 0.35 ? 'duża zmiana treści' : '';
-      changes.push({ id: e.node.id, old, next: next.trim(), ctx: e.ctx, why, ratio });
+      const old = e.node.text;
+      let next = got.get(e.n).trim();
+      if (!/^[-*•]\s/.test(old.trim())) next = next.replace(/^[-*•]\s+/, '');      // model nie dokłada znaków listy
+      if (!next || next === old.trim()) continue;
+      changes.push({ id: e.node.id, old, next, ctx: e.ctx, why: guard(old, next) });
     }
     return { changes, returned: got.size, sent: entries.length };
   }
 
   const plPlural = (n, one, few, many) => (n === 1 ? one : (n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 10 || n % 100 >= 20)) ? few : many);
 
-  async function openProofDialog(id) {
-    const loc = locate(id); if (!loc) return;
+  function getProofDlg() {
     let dlg = document.getElementById('proofDlg');
     if (!dlg) {
-      dlg = h('dialog', { id: 'proofDlg', class: 'sheet', 'aria-label': 'Korekta tekstu' });
+      dlg = h('dialog', { id: 'proofDlg', class: 'sheet', 'aria-label': 'Korekta i styl tekstu' });
       dlg.addEventListener('click', (e) => { if (e.target === dlg) dlg.close(); });
       dlg.addEventListener('close', () => { if (photoCtrl) photoCtrl.abort(); });
       document.body.append(dlg);
     }
-    // spłaszczenie gałęzi: [{ n, node, ctx }]
-    const entries = []; let skipped = 0, n = 0;
-    const walk = (node, ctx) => {
-      if (proofSkip(node.text)) skipped++;
-      else entries.push({ n: ++n, node, ctx });
-      for (const c of node.children) walk(c, plain(node.text).slice(0, 40));
-    };
-    walk(loc.node, '');
-    const body = entries.map((e) => `[${e.n}] ${e.node.text}`).join('\n');
+    return dlg;
+  }
 
-    const head = h('div', { class: 'sheet-head' }, h('h2', {}, 'Sprawdzanie tekstu'),
+  // wspólny silnik dla „Sprawdź tekst” (korekta) i „Wygładź styl”: cfg wybiera prompt, temperaturę, kontrolę podejrzanych zmian i teksty
+  const PROOF_CFG = {
+    title: 'Sprawdzanie tekstu', prompt: PROOF_PROMPT, temp: 0, verb: 'Sprawdzam', indent: false, guard: proofGuard,
+    found: 'Znaleziono poprawki', none: 'Nie znaleziono błędów do poprawienia.', applied: 'Zastosowano korektę', big: 'Notatka jest za duża do jednorazowej korekty',
+    hint: 'Zaznacz te, które chcesz zastosować — tekst zmieni się tylko w zaznaczonych liniach.',
+  };
+
+  async function openProofDialog(id, cfg = PROOF_CFG) {
+    const loc = locate(id); if (!loc) return;
+    const dlg = getProofDlg();
+    const show = () => { if (!dlg.open) dlg.showModal(); };
+    // spłaszczenie gałęzi: [{ n, node, ctx, depth }]
+    const entries = []; let skipped = 0, n = 0;
+    const walk = (node, ctx, depth) => {
+      if (proofSkip(node.text)) skipped++;
+      else entries.push({ n: ++n, node, ctx, depth });
+      for (const c of node.children) walk(c, plain(node.text).slice(0, 40), depth + 1);
+    };
+    walk(loc.node, '', 0);
+    const body = entries.map((e) => `[${e.n}] ${cfg.indent ? '  '.repeat(Math.min(e.depth, 6)) : ''}${e.node.text}`).join('\n');
+
+    const head = h('div', { class: 'sheet-head' }, h('h2', {}, cfg.title),
       h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Zamknij', onclick: () => dlg.close() }, icon('x')));
     const status = h('p', { class: 'hint', role: 'status', 'aria-live': 'polite' });
     const view = (...kids) => dlg.replaceChildren(h('div', { class: 'sheet-inner' }, head, ...kids));
     const closeBtn = (label = 'Zamknij') => h('div', { class: 'btn-row', style: 'margin-top:.5rem' }, h('button', { class: 'btn', type: 'button', onclick: () => dlg.close() }, label));
 
-    if (!entries.length) { view(h('p', { class: 'hint' }, 'W tej notatce nie ma tekstu do sprawdzenia.'), closeBtn()); dlg.showModal(); return; }
+    if (!entries.length) { view(h('p', { class: 'hint' }, 'W tej notatce nie ma tekstu do sprawdzenia.'), closeBtn()); show(); return; }
     if (body.length > PROOF_MAX) {
-      view(h('p', { class: 'hint', style: 'color:var(--danger)' }, `Notatka jest za duża do jednorazowej korekty (${body.length.toLocaleString('pl-PL')} znaków, limit ${PROOF_MAX.toLocaleString('pl-PL')}). Sprawdź osobno jej gałęzie.`), closeBtn());
-      dlg.showModal(); return;
+      view(h('p', { class: 'hint', style: 'color:var(--danger)' }, `${cfg.big} (${body.length.toLocaleString('pl-PL')} znaków, limit ${PROOF_MAX.toLocaleString('pl-PL')}). Użyj tej funkcji osobno na jej gałęziach.`), closeBtn());
+      show(); return;
     }
-    status.textContent = `Sprawdzam ${entries.length} ${plPlural(entries.length, 'linię', 'linie', 'linii')} (${aiCfg.provider === 'ollama' ? 'Ollama' : 'Gemini'})… może to potrwać do minuty.`;
+    status.textContent = `${cfg.verb}: ${entries.length} ${plPlural(entries.length, 'linię', 'linie', 'linii')} (${aiCfg.provider === 'ollama' ? 'Ollama' : 'Gemini'})… może to potrwać do minuty.`;
     view(status, h('div', { class: 'btn-row', style: 'margin-top:.5rem' }, h('button', { class: 'btn', type: 'button', onclick: () => dlg.close() }, 'Anuluj')));
-    dlg.showModal();
+    show();
 
     photoCtrl = new AbortController();
-    const ctrl = photoCtrl, input = { text: body, prompt: PROOF_PROMPT, temp: 0 };
+    const ctrl = photoCtrl, input = { text: body, prompt: cfg.prompt, temp: cfg.temp };
     let res;
     try {
       const raw = aiCfg.provider === 'ollama' ? await askOllama(input, ctrl.signal) : await askGemini(input, ctrl.signal, (m) => { status.textContent = m; });
-      res = parseProof(raw, entries);
+      res = parseProof(raw, entries, cfg.guard);
     } catch (e) {
       if (e && e.name === 'AbortError') return;
       view(h('p', { class: 'hint', style: 'color:var(--danger)' }, e && e.message ? e.message : 'Nie udało się sprawdzić tekstu.'), closeBtn());
       return;
     }
-    renderProof(dlg, view, res, skipped);
+    renderProof(dlg, view, res, skipped, cfg);
   }
 
-  function renderProof(dlg, view, res, skipped) {
+  function renderProof(dlg, view, res, skipped, cfg = PROOF_CFG) {
     const { changes } = res;
     const notes = [];
     if (res.returned < res.sent) notes.push(`Model zwrócił ${res.returned} z ${res.sent} linii — reszta została pominięta (bez zmian).`);
     if (skipped) notes.push(`Pominięto ${skipped} ${plPlural(skipped, 'linię', 'linie', 'linii')} (puste, wielowierszowe lub z tekstem Biblii).`);
     const info = notes.length ? h('p', { class: 'hint' }, notes.join(' ')) : null;
     if (!changes.length) {
-      view(h('p', {}, 'Nie znaleziono błędów do poprawienia.'), info, h('div', { class: 'btn-row', style: 'margin-top:.5rem' }, h('button', { class: 'btn primary', type: 'button', onclick: () => dlg.close() }, 'Gotowe')));
+      view(h('p', {}, cfg.none), info, h('div', { class: 'btn-row', style: 'margin-top:.5rem' }, h('button', { class: 'btn primary', type: 'button', onclick: () => dlg.close() }, 'Gotowe')));
       return;
     }
     const sel = changes.map((c) => !c.why);
@@ -3711,12 +3728,12 @@ ${nodes.map(note).join('\n')}
     apply.addEventListener('click', () => {
       const pick = changes.filter((_, i) => sel[i]);
       dlg.close();
-      destructive(`Zastosowano korektę: ${pick.length} ${plPlural(pick.length, 'zmiana', 'zmiany', 'zmian')}`, () => {
+      destructive(`${cfg.applied}: ${pick.length} ${plPlural(pick.length, 'zmiana', 'zmiany', 'zmian')}`, () => {
         for (const c of pick) { const l = locate(c.id); if (l && l.node.text === c.old) l.node.text = c.next; }
       });
     });
     view(
-      h('p', { class: 'hint', style: 'margin-top:0' }, `Znaleziono poprawki: ${changes.length}. Zaznacz te, które chcesz zastosować — tekst zmieni się tylko w zaznaczonych liniach.`),
+      h('p', { class: 'hint', style: 'margin-top:0' }, `${cfg.found}: ${changes.length}. ${cfg.hint}`),
       info,
       h('div', { class: 'pf-list' }, items),
       h('div', { class: 'two pair', style: 'margin-top:.5rem' },
@@ -3724,6 +3741,87 @@ ${nodes.map(note).join('\n')}
         h('button', { class: 'btn', type: 'button', onclick: () => { sel.fill(false); items.forEach((it) => { it.querySelector('input').checked = false; }); refresh(); } }, 'Odznacz wszystkie')),
       h('div', { class: 'btn-row', style: 'margin-top:.5rem' }, h('button', { class: 'btn', type: 'button', onclick: () => dlg.close() }, 'Anuluj'), apply));
     refresh();
+  }
+
+  /* ================= Pomoc przy kazaniu: wygładzanie stylu (AI) =================
+     Okno notatki → „Wygładź styl (AI)”. Autor notuje na telefonie krótko, hasłami — AI ma wyłącznie wygładzić SFORMUŁOWANIA, a nie
+     współtworzyć treść: żadnych nowych myśli, przykładów, cytatów ani odwołań; słownictwo teologiczne, liczby, odwołania biblijne,
+     cytaty, linki i znaczniki zostają. Jedna linia wejściowa = jedna linia wyjściowa. Ten sam mechanizm i podgląd co „Sprawdź tekst”:
+     widzisz każdą zmianę (stare → nowe), wybierasz, co zastosować, „Cofnij” przywraca. Trzy tryby (zapamiętywany wybór):
+     • Lekko — jak najwięcej oryginalnych słów; płynność, szyk, powtórzenia, spójniki.
+     • Pełne zdania — hasła i równoważniki zamienia na pełne zdania, wyłącznie z informacji, które już są w linii.
+     • Do mówienia — krótsze zdania, naturalny język mówiony (bez zwrotów do słuchaczy i bez retoryki).
+     Poprawki podejrzane (zmiana liczb, linków, tagów, formatowania albo wyraźne wydłużenie/skrócenie linii) są ⚠ i odznaczone. */
+  const STYLE_BASE = [
+    'Jesteś redaktorem stylistycznym polskich notatek kaznodziei. Notatki powstają na telefonie: są pisane krótko, hasłami i równoważnikami zdań. Poniżej jest notatka w postaci numerowanych linii w formacie "[numer] tekst". Wcięcie po numerze pokazuje poziom w drzewie notatki (podpunkt = głębiej) i NIE jest częścią tekstu.',
+    '',
+    'Zadanie: popraw WYŁĄCZNIE styl sformułowań. Jesteś asystentem autora, nie współautorem.',
+    '',
+    'Zasady:',
+    '- NIE zmieniaj treści: nie dodawaj nowych myśli, argumentów, przykładów, ilustracji, faktów, cytatów ani odwołań biblijnych; nie usuwaj żadnej myśli; nie zmieniaj sensu, kolejności ani poglądów autora.',
+    '- Zachowaj słownictwo teologiczne, nazwy własne, imiona i terminy autora (nie zastępuj ich synonimami).',
+    '- Zachowaj bez zmian liczby, daty, odwołania biblijne (np. J 3,16), cytaty w „…”, adresy URL, hashtagi i znaczniki formatowania (**, *, ~~, ==, "[ ]", "[x]").',
+    '- Jedna linia wejściowa = jedna linia wyjściowa: nie łącz, nie dziel i nie przenoś myśli między liniami. Sąsiednie linie służą wyłącznie do zrozumienia sensu.',
+    '- Krótkie tytuły i nagłówki zostaw jako tytuły (bez kropki na końcu), chyba że zawierają błąd.',
+    '- Linię, której nie trzeba poprawiać, przepisz identycznie. Nie poprawiaj na siłę.',
+  ];
+  const STYLE_MODES = {
+    light: {
+      label: 'Lekko', lim: [0.6, 1.6],
+      desc: 'Zostawia jak najwięcej Twoich słów. Poprawia płynność, szyk zdania, powtórzenia i niezręczności, dopisuje brakujące spójniki. Hasła zostają hasłami.',
+      rule: 'TRYB LEKKI: zostaw jak najwięcej oryginalnych słów. Popraw płynność, szyk zdania, powtórzenia i niezręczności oraz uzupełnij brakujące spójniki. Nie zamieniaj haseł na rozbudowane zdania.',
+    },
+    full: {
+      label: 'Pełne zdania', lim: [0.6, 3.5],
+      desc: 'Zamienia hasła i równoważniki zdań na pełne, poprawne zdania — tylko z tego, co już jest w danej linii. Pełne zdania tylko wygładza.',
+      rule: 'TRYB PEŁNE ZDANIA: jeśli linia jest skrótem myślowym, hasłem lub równoważnikiem zdania, zamień ją na poprawne, pełne zdanie, używając WYŁĄCZNIE informacji z tej linii (kontekst sąsiednich linii tylko do zrozumienia). Nie dopisuj nowych tez ani przykładów. Linie będące już pełnymi zdaniami tylko wygładź.',
+    },
+    spoken: {
+      label: 'Do mówienia', lim: [0.5, 2.2],
+      desc: 'Przeredagowuje tak, by dobrze brzmiało na głos: krótsze zdania, naturalny język mówiony. Bez zwrotów do słuchaczy i bez retoryki.',
+      rule: 'TRYB DO MÓWIENIA: przeredaguj tak, aby dobrze brzmiało wypowiedziane na głos: krótsze zdania, naturalny język mówiony, bez zbędnych konstrukcji pisemnych. Zakres treści bez zmian. Nie przechodź na formę zwracania się do słuchaczy i nie dodawaj zwrotów retorycznych.',
+    },
+  };
+  const STYLE_TAIL = [
+    '',
+    'Zwróć WSZYSTKIE linie w tej samej kolejności i z tymi samymi numerami, w formacie "[numer] tekst". Bez wstępu, komentarzy i bloków kodu.',
+    '',
+    'LINIE:',
+  ];
+  const stylePrompt = (mode) => [...STYLE_BASE, `- ${STYLE_MODES[mode].rule}`, ...STYLE_TAIL].join('\n');
+  const styleCfg = (mode) => {
+    const lim = STYLE_MODES[mode].lim;
+    return {
+      title: 'Wygładzanie stylu', prompt: stylePrompt(mode), temp: 0.3, verb: 'Wygładzam styl', indent: true,
+      found: 'Propozycje stylistyczne', none: 'Model nie zaproponował zmian stylistycznych — Twoje sformułowania zostają bez zmian.',
+      applied: 'Zastosowano zmiany stylu', big: 'Notatka jest za duża do jednorazowego wygładzania',
+      hint: 'Zaznacz te, które chcesz zastosować — treść zmieni się tylko w zaznaczonych liniach. Sprawdź, czy sens pozostał Twój.',
+      guard: (old, next) => {
+        if (proofSig(old) !== proofSig(next)) return 'zmienia liczby, linki, tagi lub formatowanie';
+        const r = next.length / Math.max(old.length, 25);
+        return r > lim[1] ? 'wyraźnie dłuższe — sprawdź, czy nic nie dodano' : r < lim[0] * Math.min(1, old.length / 25) ? 'wyraźnie krótsze — sprawdź, czy nic nie pominięto' : '';
+      },
+    };
+  };
+
+  function openStyleDialog(id) {
+    const loc = locate(id); if (!loc) return;
+    const dlg = getProofDlg();
+    let mode = STYLE_MODES[aiCfg.styleMode] ? aiCfg.styleMode : 'light';
+    const desc = h('p', { class: 'hint' }, STYLE_MODES[mode].desc);
+    dlg.replaceChildren(h('div', { class: 'sheet-inner' },
+      h('div', { class: 'sheet-head' }, h('h2', {}, 'Wygładź styl (AI)'),
+        h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Zamknij', onclick: () => dlg.close() }, icon('x'))),
+      h('div', { class: 'section' },
+        h('h3', {}, 'Jak wygładzić'),
+        segmented('stylemode', Object.entries(STYLE_MODES).map(([k, v]) => [k, v.label]), mode,
+          (v) => { mode = v; aiCfg.styleMode = v; aiSave(); desc.textContent = STYLE_MODES[v].desc; }),
+        desc),
+      h('p', { class: 'hint' }, `AI wygładza tylko sformułowania w tej notatce i jej gałęziach (${aiCfg.provider === 'ollama' ? 'Ollama' : 'Gemini'}). Nie dodaje myśli, przykładów ani odwołań, nie rusza liczb, cytatów i tekstu Biblii. Zobaczysz każdą zmianę i sam zdecydujesz, co zastosować.`),
+      h('div', { class: 'btn-row', style: 'margin-top:.5rem' },
+        h('button', { class: 'btn', type: 'button', onclick: () => dlg.close() }, 'Anuluj'),
+        h('button', { class: 'btn primary', type: 'button', onclick: () => openProofDialog(id, styleCfg(mode)) }, icon('pen'), 'Wygładź'))));
+    if (!dlg.open) dlg.showModal();
   }
 
   /* ================= Uzupełnianie studium 3xZ (AI) =================
