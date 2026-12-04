@@ -4056,7 +4056,7 @@ ${nodes.map(note).join('\n')}
       item('camera', 'Notatka ze zdjęcia', openPhotoDialog),
       item('file', 'Notatka z tekstu (AI)', openTextDialog),
       item('map', 'Podgląd mapy myśli', openMapView),
-      item('file', 'Podgląd widoku sformatowanego', openDocView),
+      item('file', 'Podgląd HTML', openDocView),
       item('tag', 'Tagi i grupy', openTagsDialog),
       h('hr', {}),
       item('unfold', 'Rozwiń wszystko', () => { setCollapsedAll(state.roots, false); saveNotes(); render(); }),
@@ -4065,6 +4065,7 @@ ${nodes.map(note).join('\n')}
       item('settings', 'Ustawienia', openSettings));
     const b = $('#btnMenu'), r = b.getBoundingClientRect();
     menuEl.style.top = (r.bottom + 4) + 'px';
+    menuEl.style.maxHeight = Math.max(160, window.innerHeight - r.bottom - 12) + 'px';   // niski ekran (np. poziomo): menu się przewija
     menuEl.style.right = Math.max(8, window.innerWidth - r.right) + 'px';
     document.body.append(menuEl);
     b.setAttribute('aria-expanded', 'true');
