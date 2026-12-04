@@ -2721,6 +2721,39 @@ ${nodes.map(note).join('\n')}
     }
   }
 
+  /* ----- Podgląd sformatowanego widoku (.html) w aplikacji: ta sama strona co „Widok .html”, pełny ekran, tylko do czytania ----- */
+  let docView = null;
+  function closeDocView() {
+    if (!docView) return;
+    window.removeEventListener('keydown', docView.onKey, true);
+    docView.el.remove();
+    docView = null;
+  }
+
+  function openDocView() {
+    if (docView) return;
+    const fo = focusActive();                       // w widoku wątku pokazujemy tylko bieżącą gałąź
+    const nodes = fo ? [fo.node] : activeRoots();
+    if (!nodes.length) { toast('Nie ma jeszcze czego pokazać.'); return; }
+    const title = fo ? fo.node.text : '';
+    // kolory według motywu aplikacji (a nie systemu): dopisujemy zmienne po stylach dokumentu
+    const dark = document.documentElement.dataset.theme === 'dark';
+    const vars = dark
+      ? ':root{--bg:#14161a;--fg:#e6e8ec;--muted:#9aa1ad;--line:#2a2e36;--accent:#6fc2aa;--chip:#1e2a27;--mark:#5c5010}'
+      : ':root{--bg:#fff;--fg:#1f2430;--muted:#6b7280;--line:#e5e7eb;--accent:#2c6b5a;--chip:#eef4f2;--mark:#fff0a0}';
+    const html = buildDocHtml(nodes, title).replace('</style>', `@media screen{${vars}}</style>`);
+    const el = h('div', { class: 'mapview', role: 'dialog', 'aria-label': 'Widok sformatowany' },
+      h('div', { class: 'mv-bar' },
+        h('b', { class: 'mv-title' }, fo ? plain(fo.node.text) : 'Widok sformatowany'),
+        h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Pobierz jako .html', title: 'Pobierz jako .html', onclick: () => exportDoc(nodes, title) }, icon('download')),
+        h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Zamknij podgląd', title: 'Zamknij (Esc)', onclick: closeDocView }, icon('x'))),
+      h('iframe', { class: 'dv-frame', title: 'Sformatowany widok notatek', sandbox: 'allow-popups allow-popups-to-escape-sandbox', srcdoc: html }));
+    const onKey = (e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeDocView(); } };
+    window.addEventListener('keydown', onKey, true);
+    document.body.append(el);
+    docView = { el, onKey };
+  }
+
   /* ================= Biblia w Menu: przeglądanie, wstawianie do notatki, start studium 3xZ =================
      Księgi (UBG) → rozdział → zaznaczenie wersetów (dotknij pierwszego i ostatniego) → „Wstaw do notatki…” albo „Rozpocznij studium 3xZ”.
      Wstawiony fragment to zwykłe podwęzły z tekstem „…” (J 3,16 UBG), identyczne jak po wpisaniu @J 3,16. */
@@ -4023,6 +4056,7 @@ ${nodes.map(note).join('\n')}
       item('camera', 'Notatka ze zdjęcia', openPhotoDialog),
       item('file', 'Notatka z tekstu (AI)', openTextDialog),
       item('map', 'Podgląd mapy myśli', openMapView),
+      item('file', 'Podgląd widoku sformatowanego', openDocView),
       item('tag', 'Tagi i grupy', openTagsDialog),
       h('hr', {}),
       item('unfold', 'Rozwiń wszystko', () => { setCollapsedAll(state.roots, false); saveNotes(); render(); }),

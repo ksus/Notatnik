@@ -744,3 +744,6 @@ select.grp-select { appearance: none; -webkit-appearance: none; text-align: cent
 .pf-del { background: rgba(220, 60, 60, .2); text-decoration: line-through; border-radius: .2em; }
 .pf-ins { background: rgba(46, 160, 67, .25); border-radius: .2em; }
 .pf-warn { margin-top: .25rem; font-size: .78rem; color: var(--danger); }
+
+/* Podgląd sformatowanego widoku (.html) */
+.dv-frame { flex: 1 1 auto; width: 100%; min-height: 0; border: 0; background: var(--bg); }
