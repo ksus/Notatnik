@@ -4644,4 +4644,5 @@ ${nodes.map(note).join('\n')}
   }
 
   init();
+  if (window.hideSplash) window.hideSplash();   // ekran startowy (index.html) znika po starcie aplikacji
 })();

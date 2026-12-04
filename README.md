@@ -151,6 +151,12 @@ Dotknij notatki (lub podwęzła) → **Wygładź styl**. Dla autorów, którzy n
 
 Działa tak samo jak „Sprawdź tekst”: podgląd każdej zmiany (stare → nowe, różnice zaznaczone), wybierasz, co zastosować, „Cofnij” przywraca stan. Zmiany podejrzane są ⚠ i domyślnie odznaczone: zmiana liczb, linków, tagów lub formatowania oraz wyraźne wydłużenie albo skrócenie linii (limity zależą od trybu — to wykrywa dopisywanie i gubienie treści). Nie są wysyłane linie z tekstem Biblii (UBG). Dostawca i klucz jak przy zdjęciu (Ustawienia → *Zdjęcia i AI*); tekst notatek idzie do Google (Gemini) albo zostaje na komputerze (Ollama). Limit jak przy korekcie: ok. 120 000 znaków.
 
+## Ekran startowy (splash)
+
+- **Android / Chrome (PWA zainstalowana):** system sam pokazuje ekran startowy z manifestu (ikona + nazwa + `background_color`). Tego nie da się dalej dopasować; kolor tła jest jasny, więc przy ciemnym motywie może mignąć jasny ekran.
+- **Własny ekran w aplikacji** (`index.html`): logo, nazwa i podtytuł na tle w kolorze motywu (jasny/ciemny), z krótką animacją (wyłączaną przy „zmniejsz ruch”). Pojawia się **tylko w zainstalowanej aplikacji** (tryb standalone), nie w zwykłej karcie przeglądarki; do podglądu w przeglądarce dodaj do adresu `?splash=1`. Znika, gdy aplikacja skończy start, ale nie wcześniej niż ok. 0,7 s od otwarcia (zabezpieczenie: najpóźniej po 5 s).
+- **iOS (Safari, „Dodaj do ekranu początkowego”):** system pokazuje biały ekran, dopóki strona się nie narysuje; własny ekran startowy go wtedy zastępuje. Pełny natywny splash na iOS wymaga osobnych obrazów `apple-touch-startup-image` dla każdego modelu urządzenia — nie jest tu dodany.
+
 ## Wersety biblijne (offline)
 
 W notatce wpisz `@` i namiar, np. `@J 3,16`, `@Ps 23,1-3`, `@1 Kor 13,4-7`, `@Rz 8,28.30` albo `@Ps 23` (cały rozdział).
