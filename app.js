@@ -895,7 +895,7 @@
     });
   }
   function setView(v) {
-    state.view = v; state.targetId = null; state.focusId = null;
+    state.view = v; state.targetId = null; state.focusId = null; state.returnSearch = null;
     state.filter.tag = null; state.filter.fav = false;   // tagi dotyczą tylko bieżącego widoku
     $('#main').scrollTop = 0;
     render();
@@ -994,6 +994,8 @@
       if (!l.parent) { openNodeSheet(n.id); return; }   // pusta notatka główna: nie ma czego pokazywać w wątku
       id = l.parent.id; flashId = n.id;
     }
+    // zapamiętaj wyszukiwanie: po wyjściu z tej notatki (poziom wyżej / „wstecz”) wracamy do listy wyników w tym samym miejscu
+    state.returnSearch = { entry: id, q: state.filter.q, tag: state.filter.tag, fav: state.filter.fav, scroll: $('#main').scrollTop };
     closeSearchUi();
     enterNode(id);
     if (flashId) setTimeout(() => flash(flashId), 250);
@@ -1009,14 +1011,17 @@
         if (textMatch(n, q)) { if (total >= RES_MAX) { capped = true; return; } hits.push({ n, depth, trail }); total++; }
         for (const c of n.children) walk(c, depth + 1, depth === 0 ? [] : [...trail, n]);
       };
-      walk(root, 0, []);
+      if (q) walk(root, 0, []);
+      else if (total >= RES_MAX) capped = true;
+      else { hits.push({ n: root, depth: 0, trail: [] }); total++; }   // sam tag / ulubione: tylko nagłówki notatek
       if (hits.length) found.push({ root, hits });
     }
     if (!found.length) { tree.replaceChildren(h('div', { class: 'empty' }, h('p', {}, 'Brak pasujących notatek.'))); return; }
 
     const wrap = h('div', { class: 'results', role: 'list' },
       h('p', { class: 'res-count', role: 'status', 'aria-live': 'polite' },
-        `${total}${capped ? '+' : ''} ${plPlural(total, 'wynik', 'wyniki', 'wyników')} w ${found.length} ${found.length === 1 ? 'notatce' : 'notatkach'}`));
+        q ? `${total}${capped ? '+' : ''} ${plPlural(total, 'wynik', 'wyniki', 'wyników')} w ${found.length} ${found.length === 1 ? 'notatce' : 'notatkach'}`
+          : `${found.length}${capped ? '+' : ''} ${plPlural(found.length, 'notatka', 'notatki', 'notatek')}`));
     for (const { root, hits } of found) {
       const rest = hits.filter((x) => x.depth > 0);
       const open = resExpanded.has(root.id);
@@ -1024,7 +1029,7 @@
         h('button', { class: 'res-head', type: 'button', title: root.children.length || isArch() ? 'Otwórz notatkę' : 'Edytuj notatkę', onclick: () => openResult(root) },
           h('span', { class: 'res-title' }, ...markFrag(plain(root.text), q)),
           h('span', { class: 'meta' },
-            ...root.tags.map((t) => { const c = tagChip(t); if (t.includes(q)) c.classList.add('hit'); return c; }),
+            ...root.tags.map((t) => { const c = tagChip(t); if ((q && t.includes(q)) || t === state.filter.tag) c.classList.add('hit'); return c; }),
             root.fav ? h('span', { class: 'fav-mark', role: 'img', 'aria-label': 'Ulubione' }, icon('star', '1.1em', true)) : null,
             h('time', { datetime: root.created }, fmtDate(root.created)))));
       for (const x of (open ? rest : rest.slice(0, RES_SNIPS))) {
@@ -1048,7 +1053,7 @@
     const tree = $('#tree');
     const filtering = isFiltering();
     const q = filterQuery();
-    if (filtering && q) {   // wyszukiwanie tekstu: lista wyników zamiast drzewa
+    if (filtering) {   // wyszukiwanie / filtr tagu / ulubione: lista wyników zamiast drzewa (bez tekstu — same nagłówki notatek)
       renderResults(tree, q);
       renderChrome(); renderFilterBar(); updateComposer();
       return;
@@ -1200,9 +1205,22 @@
     return true;
   }
   function setFocus(id, anim) {
+    // wyjście z notatki otwartej z wyników wyszukiwania → powrót do tych wyników (to samo zapytanie, tagi i przewinięcie)
+    const rs = state.returnSearch;
+    let back = null;
+    if (rs) {
+      if (!state.filter.open && (!id || !pathTo(id).some((x) => x.id === rs.entry))) back = rs;
+      if (back || state.filter.open) state.returnSearch = null;
+    }
+    if (back) {
+      id = null;
+      state.filter = { open: true, q: back.q, tag: back.tag, fav: back.fav };
+      $('#fInput').value = back.q;
+    }
     state.focusId = id; state.targetId = id;
     $('#main').scrollTop = 0;
     render();
+    if (back) $('#main').scrollTop = back.scroll;
     const t = $('#tree');
     if (anim) { t.classList.remove('nav-fwd', 'nav-back'); void t.offsetWidth; t.classList.add(anim); }
   }
