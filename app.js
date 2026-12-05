@@ -4,6 +4,9 @@
   /* ================= Stałe i stan ================= */
   const KEY_NOTES = 'drzewko.notes.v1';
   const KEY_SETTINGS = 'drzewko.settings.v1';
+  const KEY_REV = 'drzewko.rev.v1';        // znacznik ostatniego zapisu notatek (wykrywanie zmian z innego okna)
+  let myRev = '';                           // znacznik zapisu, który zna to okno
+  const newRev = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
   const DEFAULT_SETTINGS = { theme: 'system', fontSize: 17, exportStyle: 'dashes', autoNest: true, keepAwake: false, studiesCollapsed: false, notesCollapsed: false, sermonsCollapsed: false, bkSince: 0, lastExternalBackup: 0, lastFileBackup: 0, bkRemindedAt: 0, bkRemindDays: 0, shareInstant: false, pulpitFs: 24, pulpitTheme: 'dark', pulpitGoal: 0, pulpitWpm: 120, pulpitFocus: true };
   const FS_MIN = 13;
   const FS_MAX = 26;
@@ -225,6 +228,7 @@
       const raw = localStorage.getItem(KEY_NOTES);
       if (raw) { const d = JSON.parse(raw); state.roots = sanitizeNodes(Array.isArray(d) ? d : d.roots); }
     } catch (e) { console.warn('Nie udało się wczytać notatek', e); }
+    try { myRev = localStorage.getItem(KEY_REV) || ''; } catch (e) { myRev = ''; }
     try {
       const raw = localStorage.getItem(KEY_SETTINGS);
       if (raw) Object.assign(state.settings, JSON.parse(raw));
@@ -249,8 +253,54 @@
   }
 
   function saveNotes() {
-    try { localStorage.setItem(KEY_NOTES, JSON.stringify({ v: 1, roots: state.roots })); bkAfterSave(); }
-    catch (e) { toast('Nie udało się zapisać — brak miejsca w pamięci przeglądarki?'); }
+    let ok = false;
+    try {
+      // Ktoś (inne okno / karta) zapisał zmiany, których to okno jeszcze nie widziało — zachowaj jego wersję w kopiach,
+      // zanim ją nadpiszemy.
+      if ((localStorage.getItem(KEY_REV) || '') !== myRev) rescueForeign();
+      const rev = newRev();
+      localStorage.setItem(KEY_NOTES, JSON.stringify({ v: 1, rev, roots: state.roots }));
+      try { localStorage.setItem(KEY_REV, rev); } catch (e) { /* rev jest też w samych danych */ }
+      myRev = localStorage.getItem(KEY_REV) || '';
+      ok = true;
+    } catch (e) { /* obsłużone niżej */ }
+    showSaveError(!ok);
+    if (ok) bkAfterSave();
+  }
+
+  // Trwały baner, gdy zapis się nie udaje (np. pełna pamięć) — toast znika po kilku sekundach i łatwo go przeoczyć.
+  let saveErrEl = null;
+  function showSaveError(on) {
+    if (!on) { if (saveErrEl) { saveErrEl.remove(); saveErrEl = null; } return; }
+    if (saveErrEl) return;
+    saveErrEl = h('div', { class: 'save-err', role: 'alert' },
+      h('span', {}, 'Notatki NIE są zapisywane (brak miejsca w pamięci przeglądarki?). Pobierz kopię, zanim zamkniesz aplikację.'),
+      h('button', { class: 'toast-btn', type: 'button', onclick: () => exportMd() }, 'Pobierz .md'));
+    document.body.append(saveErrEl);
+  }
+
+  /* ----- wiele okien / kart: zmiany zapisane gdzie indziej ----- */
+  function rescueForeign() {
+    try {
+      const d = JSON.parse(localStorage.getItem(KEY_NOTES) || 'null');
+      const roots = d ? sanitizeNodes(Array.isArray(d) ? d : d.roots) : [];
+      if (roots.length) bkPutRaw(JSON.stringify(roots), countNodes(roots), 'zmiany z innego okna');
+    } catch (e) { /* ignoruj */ }
+    toast('Wykryto zmiany z innego okna — jego wersję zachowano w kopiach lokalnych (Ustawienia → Kopie zapasowe).', { duration: 9000 });
+  }
+  function syncFromStorage() {
+    let rev = '', d = null;
+    try { rev = localStorage.getItem(KEY_REV) || ''; } catch (e) { return; }
+    if (rev === myRev) return;
+    if (dragging) { setTimeout(syncFromStorage, 600); return; }   // nie przebudowuj listy w trakcie gestu
+    try { d = JSON.parse(localStorage.getItem(KEY_NOTES) || 'null'); } catch (e) { return; }
+    if (!d) return;
+    state.roots = sanitizeNodes(Array.isArray(d) ? d : d.roots);
+    myRev = rev;
+    if (state.targetId && !locate(state.targetId)) state.targetId = null;
+    if (state.focusId && !locate(state.focusId)) state.focusId = null;
+    render();
+    toast('Notatki zaktualizowano zmianami z innego okna.', { duration: 3500 });
   }
   function saveSettings() {
     try { localStorage.setItem(KEY_SETTINGS, JSON.stringify(state.settings)); } catch (e) { /* ignoruj */ }
@@ -287,6 +337,16 @@
   async function bkList() {
     const all = (await bkReq('snaps', 'readonly', (s) => s.getAll())) || [];
     return all.sort((a, b) => b.ts - a.ts);
+  }
+
+  // Zapis gotowego zrzutu (np. wersji z innego okna) jako migawki — bez porównywania z poprzednimi.
+  async function bkPutRaw(json, count, reason) {
+    try {
+      const last = (await bkList())[0];
+      let ts = Date.now(); if (last && ts <= last.ts) ts = last.ts + 1;
+      await bkReq('snaps', 'readwrite', (s) => s.put({ ts, hash: bkHash(json), count, reason, data: json }));
+      for (const old of (await bkList()).slice(BK.MAX)) await bkReq('snaps', 'readwrite', (s) => s.delete(old.ts));
+    } catch (e) { console.warn('Migawka nie powiodła się', e); }
   }
 
   // Migawka bieżących notatek. Pomija, gdy nic się nie zmieniło; bez force — także gdy ostatnia jest świeższa niż GAP.
@@ -876,7 +936,14 @@
   const filterQuery = () => state.filter.q.trim().toLowerCase().replace(/^#/, '');
   // tag i „ulubione” dotyczą notatek głównych; wyszukiwany tekst — dowolnego węzła
   const rootPasses = (n) => (!state.filter.tag || n.tags.includes(state.filter.tag)) && (!state.filter.fav || n.fav);
-  const textMatch = (n, q) => !q || plain(n.text).toLowerCase().includes(q) || n.tags.some((t) => t.includes(q));
+  // znormalizowany tekst węzła liczymy raz (cache zależny od treści), a nie przy każdym naciśnięciu klawisza
+  const searchCache = new WeakMap();
+  const searchText = (n) => {
+    let c = searchCache.get(n);
+    if (!c || c.t !== n.text) { c = { t: n.text, s: plain(n.text).toLowerCase() }; searchCache.set(n, c); }
+    return c.s;
+  };
+  const textMatch = (n, q) => !q || searchText(n).includes(q) || n.tags.some((t) => t.includes(q));
 
   /* ================= Render ================= */
   function render() {
@@ -4560,7 +4627,14 @@ ${nodes.map(note).join('\n')}
       render();
       if (state.filter.open) $('#fInput').focus();
     });
-    $('#fInput').addEventListener('input', (e) => { state.filter.q = e.target.value; render(); });
+    let fTimer = 0;   // debounce: przy dużym drzewie nie przebudowujemy listy po każdym znaku
+    $('#fInput').addEventListener('input', (e) => { state.filter.q = e.target.value; clearTimeout(fTimer); fTimer = setTimeout(render, 140); });
+    $('#fInput').addEventListener('keydown', (e) => { if (e.key === 'Enter') { clearTimeout(fTimer); render(); } });
+
+    // zmiany zapisane w innym oknie / karcie (PWA + przeglądarka) — dołącz je, zamiast nadpisać przy następnym zapisie
+    window.addEventListener('storage', (e) => { if (e.key === KEY_REV || e.key === KEY_NOTES) syncFromStorage(); });
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) syncFromStorage(); });
+    window.addEventListener('pageshow', (e) => { if (e.persisted) syncFromStorage(); });
 
     initComposer();
     // delegacja zdarzeń, bo zawartość nagłówka jest podmieniana w widoku wątku

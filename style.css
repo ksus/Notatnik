@@ -752,3 +752,24 @@ select.grp-select { appearance: none; -webkit-appearance: none; text-align: cent
 /* Uzupełnianie studium (AI) */
 .sf-ul { margin: .15rem 0 0; padding-left: 1.1rem; }
 .sf-ul li { margin: .2rem 0; }
+
+/* Ekran startowy (splash) — przeniesiony z index.html razem ze skryptami inline (boot.js) */
+  #splash { display: none; }
+  .splash-on #splash {
+    display: flex; position: fixed; inset: 0; z-index: 9999; flex-direction: column; align-items: center; justify-content: center; gap: .9rem;
+    background: #faf8f4; color: #1f2430; font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    transition: opacity .4s ease, visibility .4s;
+  }
+  [data-theme="dark"].splash-on #splash { background: #14161a; color: #e8e5de; }
+  #splash.hide { opacity: 0; visibility: hidden; pointer-events: none; }
+  #splash svg { width: 92px; height: 92px; animation: splash-pop .55s cubic-bezier(.2, .8, .2, 1) both; }
+  #splash b { font-size: 1.4rem; font-weight: 650; letter-spacing: .01em; animation: splash-rise .55s .1s ease both; }
+  #splash small { font-size: .85rem; opacity: .6; margin-top: -.5rem; animation: splash-rise .55s .18s ease both; }
+  @keyframes splash-pop { from { opacity: 0; transform: scale(.85); } to { opacity: 1; transform: none; } }
+  @keyframes splash-rise { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+  @media (prefers-reduced-motion: reduce) { #splash, #splash svg, #splash b, #splash small { animation: none; transition: none; } }
+
+/* Trwały baner błędu zapisu */
+.save-err { position: fixed; left: 0; right: 0; top: 0; z-index: 9000; display: flex; gap: .75rem; align-items: center; justify-content: space-between;
+  padding: calc(.6rem + env(safe-area-inset-top)) 1rem .6rem; background: #b3261e; color: #fff; font-size: .9rem; line-height: 1.35; }
+.save-err .toast-btn { flex: none; color: #fff; border: 1px solid rgba(255,255,255,.7); border-radius: .5rem; padding: .35rem .7rem; background: transparent; font: inherit; }

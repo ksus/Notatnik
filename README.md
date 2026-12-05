@@ -184,6 +184,10 @@ Nierozpoznany namiar zostaje bez zmian, a aplikacja pokaże komunikat.
 Aplikacja działa offline dzięki service workerowi (`sw.js`). Po zmianie dowolnego pliku **zwiększ `VERSION` w `sw.js`**
 (np. `v1` → `v2`) — użytkownicy zobaczą wtedy komunikat „Dostępna nowa wersja” z przyciskiem *Odśwież*.
 
+**Automatycznie:** workflow `.github/workflows/pages.yml` przy każdym pushu do `main` sprawdza składnię JS, wstawia do `sw.js` unikalną wersję (numer uruchomienia + skrót commita) i wdraża stronę na GitHub Pages — ręczne podbijanie nie jest wtedy potrzebne. Wymaga jednorazowo: *Settings → Pages → Source: GitHub Actions*. Lokalnie (bez workflow) zasada z góry nadal obowiązuje.
+
+**Bezpieczeństwo (CSP):** `index.html` ma politykę `Content-Security-Policy` — skrypty tylko z własnego adresu (`script-src 'self'`), bez skryptów inline (dlatego motyw i ekran startowy są w `boot.js`). Dodając nowy zewnętrzny adres API, dopisz go w `connect-src`.
+
 ## Dane
 
 Notatki są w `localStorage` przeglądarki, na danym urządzeniu i pod danym adresem. Nie synchronizują się między telefonami
@@ -201,6 +205,10 @@ i znikają po wyczyszczeniu danych strony — dlatego aplikacja robi automatyczn
 
 4. **Kopia w Dropbox** (Ustawienia → *Kopie zapasowe* → Kopia w Dropbox) — działa na telefonie i komputerze, bez pytania o zgodę przy każdym zapisie. Logowanie OAuth 2 z PKCE (w kodzie jest tylko publiczny *App key*), dostęp tylko do folderu aplikacji `Apps/<nazwa>` w Dropbox. Każde urządzenie zapisuje własny plik `kopia-<nazwa>.md` po zmianach (z opóźnieniem ok. minuty), przy zamknięciu aplikacji i po powrocie internetu. Opcjonalnie plik jest szyfrowany hasłem w przeglądarce (PBKDF2 + AES-256-GCM, `kopia-<nazwa>.enc.json`). „Przywróć z Dropbox…” pobiera wybrany plik i importuje go jak zwykły `.md`.
    Konfiguracja w konsoli Dropbox (dropbox.com/developers): aplikacja *Scoped access → App folder*, uprawnienia `files.content.write`, `files.content.read`, `files.metadata.read`, a w *Redirect URIs* adres aplikacji (np. `https://ksus.github.io/Notatnik/`). Po zmianie uprawnień trzeba połączyć się ponownie. Własny App key (np. w forku) wpiszesz w Ustawieniach → Kopie zapasowe → Kopia w Dropbox → Zaawansowane.
+
+**Kilka okien naraz (PWA + karta przeglądarki):** zmiany zapisane w jednym oknie pojawiają się w pozostałych automatycznie (toast „zaktualizowano zmianami z innego okna”). Gdyby okno zapisywało na podstawie nieaktualnych danych (np. karta uśpiona w tle), wersja z drugiego okna jest przed nadpisaniem zachowywana w migawce „zmiany z innego okna” (Ustawienia → Kopie zapasowe).
+
+**Błąd zapisu:** gdy przeglądarka odmówi zapisu (np. pełna pamięć), u góry pojawia się czerwony baner z przyciskiem *Pobierz .md*; znika po następnym udanym zapisie.
 
 Eksport `.md` nadal warto robić ręcznie od czasu do czasu.
 
