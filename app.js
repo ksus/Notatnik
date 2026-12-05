@@ -19,7 +19,7 @@
     { id: 'paper', name: 'Papier', c: ['#7a4a1d', '#d9a46b'] },
     { id: 'magenta', name: 'Magenta', c: ['#d6006f', '#ff5cae'] },
   ];
-  const DEFAULT_SETTINGS = { theme: 'system', palette: 'blue', fontSize: 17, exportStyle: 'dashes', autoNest: true, keepAwake: false, studiesCollapsed: false, notesCollapsed: false, sermonsCollapsed: false, bkSince: 0, lastExternalBackup: 0, lastFileBackup: 0, bkRemindedAt: 0, bkRemindDays: 0, shareInstant: false, pulpitFs: 24, pulpitTheme: 'dark', pulpitGoal: 0, pulpitWpm: 120, pulpitFocus: true };
+  const DEFAULT_SETTINGS = { theme: 'system', palette: 'blue', layout: 'cards', fontSize: 17, exportStyle: 'dashes', autoNest: true, keepAwake: false, studiesCollapsed: false, notesCollapsed: false, sermonsCollapsed: false, bkSince: 0, lastExternalBackup: 0, lastFileBackup: 0, bkRemindedAt: 0, bkRemindDays: 0, shareInstant: false, pulpitFs: 24, pulpitTheme: 'dark', pulpitGoal: 0, pulpitWpm: 120, pulpitFocus: true };
   const FS_MIN = 13;
   const FS_MAX = 26;
 
@@ -255,6 +255,7 @@
     state.settings.fontSize = Math.min(FS_MAX, Math.max(FS_MIN, isNaN(fs) ? 17 : fs));
     if (!['light', 'dark', 'system'].includes(state.settings.theme)) state.settings.theme = 'system';
     if (!PALETTES.some((p) => p.id === state.settings.palette)) state.settings.palette = 'blue';
+    if (!['cards', 'list'].includes(state.settings.layout)) state.settings.layout = 'cards';
     if (!['dashes', 'indent'].includes(state.settings.exportStyle)) state.settings.exportStyle = 'dashes';
     state.settings.autoNest = state.settings.autoNest !== false;
     state.settings.keepAwake = state.settings.keepAwake === true;
@@ -4663,6 +4664,7 @@ ${nodes.map(note).join('\n')}
     const root = document.documentElement;
     root.dataset.theme = dark ? 'dark' : 'light';
     root.dataset.palette = palette;
+    root.dataset.layout = state.settings.layout === 'list' ? 'list' : 'cards';
     root.style.setProperty('--fs', fontSize + 'px');
     const meta = $('meta[name="theme-color"]');   // pasek przeglądarki w kolorze tła wybranej kolorystyki
     if (meta) meta.content = getComputedStyle(root).getPropertyValue('--bg').trim() || (dark ? '#14161a' : '#faf8f4');
@@ -4742,6 +4744,11 @@ ${nodes.map(note).join('\n')}
           h('h3', {}, 'Motyw'),
           segmented('theme', [['light', 'Jasny'], ['dark', 'Ciemny'], ['system', 'Systemowy']], s.theme,
             (v) => { s.theme = v; applySettings(); saveSettings(); })),
+        h('div', { class: 'section' },
+          h('h3', {}, 'Układ notatek'),
+          segmented('layout', [['cards', 'Karty'], ['list', 'Lista']], s.layout,
+            (v) => { s.layout = v; applySettings(); saveSettings(); }),
+          h('p', { class: 'hint' }, 'Karty: każda notatka główna (razem z podnotatkami) jest w osobnym prostokącie. Lista: zwarte drzewo bez ramek.')),
         h('div', { class: 'section' },
           h('h3', {}, 'Kolorystyka'),
           (() => {
