@@ -4774,7 +4774,13 @@ ${nodes.map(note).join('\n')}
     });
     let fTimer = 0;   // debounce: przy dużym drzewie nie przebudowujemy listy po każdym znaku
     $('#fInput').addEventListener('input', (e) => { state.filter.q = e.target.value; clearTimeout(fTimer); fTimer = setTimeout(render, 140); });
-    $('#fInput').addEventListener('keydown', (e) => { if (e.key === 'Enter') { clearTimeout(fTimer); render(); } });
+    // klawisz „Szukaj” (lupka) na klawiaturze telefonu: pokaż wyniki od razu i schowaj klawiaturę
+    $('#fInput').addEventListener('keydown', (e) => {
+      if (e.key !== 'Enter') return;
+      e.preventDefault();
+      clearTimeout(fTimer); render();
+      e.target.blur();
+    });
 
     // zmiany zapisane w innym oknie / karcie (PWA + przeglądarka) — dołącz je, zamiast nadpisać przy następnym zapisie
     window.addEventListener('storage', (e) => { if (e.key === KEY_REV || e.key === KEY_NOTES) syncFromStorage(); });
