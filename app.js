@@ -8,7 +8,17 @@
   const KEY_REV = 'drzewko.rev.v1';        // znacznik ostatniego zapisu notatek (wykrywanie zmian z innego okna)
   let myRev = '';                           // znacznik zapisu, który zna to okno
   const newRev = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
-  const DEFAULT_SETTINGS = { theme: 'system', fontSize: 17, exportStyle: 'dashes', autoNest: true, keepAwake: false, studiesCollapsed: false, notesCollapsed: false, sermonsCollapsed: false, bkSince: 0, lastExternalBackup: 0, lastFileBackup: 0, bkRemindedAt: 0, bkRemindDays: 0, shareInstant: false, pulpitFs: 24, pulpitTheme: 'dark', pulpitGoal: 0, pulpitWpm: 120, pulpitFocus: true };
+  // Kolorystyki (definicje kolorów: style.css, [data-palette]); c = [akcent jasny, akcent ciemny] — tylko do podglądu w ustawieniach
+  const PALETTES = [
+    { id: 'blue', name: 'Błękit', c: ['#255c99', '#6eb5ff'] },
+    { id: 'forest', name: 'Las', c: ['#2c6b5a', '#6fc2aa'] },
+    { id: 'burgundy', name: 'Bordo', c: ['#8c2f45', '#f08aa3'] },
+    { id: 'violet', name: 'Fiolet', c: ['#5b4bb5', '#b3a6ff'] },
+    { id: 'amber', name: 'Bursztyn', c: ['#a35a00', '#f0b840'] },
+    { id: 'graphite', name: 'Grafit', c: ['#3a4048', '#c4c9d0'] },
+    { id: 'paper', name: 'Papier', c: ['#7a4a1d', '#d9a46b'] },
+  ];
+  const DEFAULT_SETTINGS = { theme: 'system', palette: 'blue', fontSize: 17, exportStyle: 'dashes', autoNest: true, keepAwake: false, studiesCollapsed: false, notesCollapsed: false, sermonsCollapsed: false, bkSince: 0, lastExternalBackup: 0, lastFileBackup: 0, bkRemindedAt: 0, bkRemindDays: 0, shareInstant: false, pulpitFs: 24, pulpitTheme: 'dark', pulpitGoal: 0, pulpitWpm: 120, pulpitFocus: true };
   const FS_MIN = 13;
   const FS_MAX = 26;
 
@@ -242,6 +252,7 @@
     const fs = Number(state.settings.fontSize);
     state.settings.fontSize = Math.min(FS_MAX, Math.max(FS_MIN, isNaN(fs) ? 17 : fs));
     if (!['light', 'dark', 'system'].includes(state.settings.theme)) state.settings.theme = 'system';
+    if (!PALETTES.some((p) => p.id === state.settings.palette)) state.settings.palette = 'blue';
     if (!['dashes', 'indent'].includes(state.settings.exportStyle)) state.settings.exportStyle = 'dashes';
     state.settings.autoNest = state.settings.autoNest !== false;
     state.settings.keepAwake = state.settings.keepAwake === true;
@@ -4583,12 +4594,14 @@ ${nodes.map(note).join('\n')}
   /* ================= Ustawienia ================= */
   const mqDark = matchMedia('(prefers-color-scheme: dark)');
   function applySettings() {
-    const { theme, fontSize } = state.settings;
+    const { theme, fontSize, palette } = state.settings;
     const dark = theme === 'dark' || (theme === 'system' && mqDark.matches);
-    document.documentElement.dataset.theme = dark ? 'dark' : 'light';
-    document.documentElement.style.setProperty('--fs', fontSize + 'px');
-    const meta = $('meta[name="theme-color"]');
-    if (meta) meta.content = dark ? '#14161a' : '#faf8f4';
+    const root = document.documentElement;
+    root.dataset.theme = dark ? 'dark' : 'light';
+    root.dataset.palette = palette;
+    root.style.setProperty('--fs', fontSize + 'px');
+    const meta = $('meta[name="theme-color"]');   // pasek przeglądarki w kolorze tła wybranej kolorystyki
+    if (meta) meta.content = getComputedStyle(root).getPropertyValue('--bg').trim() || (dark ? '#14161a' : '#faf8f4');
   }
 
   /* Wyłączenie wygaszania ekranu (Screen Wake Lock API) */
@@ -4665,6 +4678,19 @@ ${nodes.map(note).join('\n')}
           h('h3', {}, 'Motyw'),
           segmented('theme', [['light', 'Jasny'], ['dark', 'Ciemny'], ['system', 'Systemowy']], s.theme,
             (v) => { s.theme = v; applySettings(); saveSettings(); })),
+        h('div', { class: 'section' },
+          h('h3', {}, 'Kolorystyka'),
+          (() => {
+            const btns = PALETTES.map((p) => h('button', {
+              class: 'pal' + (s.palette === p.id ? ' on' : ''), type: 'button', role: 'radio', 'aria-checked': String(s.palette === p.id),
+              onclick: () => {
+                s.palette = p.id; applySettings(); saveSettings();
+                btns.forEach((b, i) => { const on = PALETTES[i].id === p.id; b.classList.toggle('on', on); b.setAttribute('aria-checked', String(on)); });
+              },
+            }, h('span', { class: 'pal-dot', style: `background:linear-gradient(135deg,${p.c[0]} 50%,${p.c[1]} 50%)` }), h('span', {}, p.name)));
+            return h('div', { class: 'palettes', role: 'radiogroup', 'aria-label': 'Kolorystyka' }, ...btns);
+          })(),
+          h('p', { class: 'hint' }, 'Działa razem z motywem jasnym / ciemnym — każda kolorystyka ma obie wersje.')),
         h('div', { class: 'section' },
           h('h3', { class: 'with-val' }, h('span', {}, 'Rozmiar czcionki'), fsVal),
           h('div', { class: 'range-row' },

@@ -7,6 +7,7 @@ try {
   var t = s.theme || 'system';
   var dark = t === 'dark' || (t === 'system' && matchMedia('(prefers-color-scheme: dark)').matches);
   document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+  if (/^[a-z]+$/.test(s.palette || '')) document.documentElement.dataset.palette = s.palette;
   if (s.fontSize) document.documentElement.style.setProperty('--fs', s.fontSize + 'px');
 } catch (e) {}
 

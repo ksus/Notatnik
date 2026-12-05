@@ -796,3 +796,119 @@ mark { background: rgba(255, 208, 0, .5); color: inherit; border-radius: .2em; p
 .chip.conf svg { margin-right: .05rem; }
 .conf-hint { color: var(--danger); display: flex; gap: .3rem; align-items: center; margin: .35rem 0 0; }
 .conf-hint[hidden] { display: none; }
+
+/* ===== Kolorystyki (Ustawienia → Wygląd → Kolorystyka). Domyślna „Błękit” to zmienne z początku pliku. ===== */
+:root[data-palette="forest"]:not([data-theme="dark"]) {
+  --bg: #f6f8f5;
+  --surface: #ffffff;
+  --surface-2: #e9efe9;
+  --line: #d6dfd7;
+  --accent: #2c6b5a;
+  --accent-ink: #ffffff;
+  --accent-soft: #ddeee8;
+}
+:root[data-palette="forest"][data-theme="dark"] {
+  --bg: #121715;
+  --surface: #1a211e;
+  --surface-2: #232c28;
+  --line: #2b3731;
+  --accent: #6fc2aa;
+  --accent-ink: #0b2018;
+  --accent-soft: #1b3029;
+}
+:root[data-palette="burgundy"]:not([data-theme="dark"]) {
+  --bg: #faf6f6;
+  --surface: #ffffff;
+  --surface-2: #f1e8e8;
+  --line: #e6d7d9;
+  --accent: #8c2f45;
+  --accent-ink: #ffffff;
+  --accent-soft: #f6e3e8;
+}
+:root[data-palette="burgundy"][data-theme="dark"] {
+  --bg: #181416;
+  --surface: #211b1e;
+  --surface-2: #2c2428;
+  --line: #382e33;
+  --accent: #f08aa3;
+  --accent-ink: #2a0b14;
+  --accent-soft: #3a1f29;
+}
+:root[data-palette="violet"]:not([data-theme="dark"]) {
+  --bg: #f8f7fb;
+  --surface: #ffffff;
+  --surface-2: #ece9f4;
+  --line: #dedaeb;
+  --accent: #5b4bb5;
+  --accent-ink: #ffffff;
+  --accent-soft: #e9e6f8;
+}
+:root[data-palette="violet"][data-theme="dark"] {
+  --bg: #15141b;
+  --surface: #1d1b25;
+  --surface-2: #27242f;
+  --line: #33303e;
+  --accent: #b3a6ff;
+  --accent-ink: #17123a;
+  --accent-soft: #28234a;
+}
+:root[data-palette="amber"]:not([data-theme="dark"]) {
+  --bg: #fbf8f1;
+  --surface: #ffffff;
+  --surface-2: #f1ead9;
+  --line: #e6dcc4;
+  --accent: #a35a00;
+  --accent-ink: #ffffff;
+  --accent-soft: #fbeacc;
+}
+:root[data-palette="amber"][data-theme="dark"] {
+  --bg: #17150f;
+  --surface: #201d15;
+  --surface-2: #2b271c;
+  --line: #383224;
+  --accent: #f0b840;
+  --accent-ink: #2b1c00;
+  --accent-soft: #3a2f14;
+}
+:root[data-palette="graphite"]:not([data-theme="dark"]) {
+  --bg: #f6f6f7;
+  --surface: #ffffff;
+  --surface-2: #ebecee;
+  --line: #dcdee2;
+  --accent: #3a4048;
+  --accent-ink: #ffffff;
+  --accent-soft: #e6e8eb;
+}
+:root[data-palette="graphite"][data-theme="dark"] {
+  --bg: #101113;
+  --surface: #18191c;
+  --surface-2: #212226;
+  --line: #2b2d31;
+  --accent: #c4c9d0;
+  --accent-ink: #14161a;
+  --accent-soft: #2a2e35;
+}
+:root[data-palette="paper"]:not([data-theme="dark"]) {
+  --bg: #f4ecd8;
+  --surface: #fbf5e6;
+  --surface-2: #ebe0c5;
+  --line: #dccfae;
+  --accent: #7a4a1d;
+  --accent-ink: #ffffff;
+  --accent-soft: #eadcc0;
+}
+:root[data-palette="paper"][data-theme="dark"] {
+  --bg: #1b1610;
+  --surface: #241d15;
+  --surface-2: #2e261b;
+  --line: #3b3223;
+  --accent: #d9a46b;
+  --accent-ink: #26170a;
+  --accent-soft: #3a2c1a;
+}
+
+.palettes { display: grid; grid-template-columns: repeat(auto-fill, minmax(5.3rem, 1fr)); gap: .5rem; }
+.pal { display: flex; flex-direction: column; align-items: center; gap: .35rem; padding: .6rem .3rem .5rem; background: var(--surface);
+  border: 2px solid var(--line); border-radius: .85rem; font-size: .8rem; font-weight: 600; }
+.pal.on { border-color: var(--accent); color: var(--accent); }
+.pal-dot { width: 2rem; height: 2rem; border-radius: 50%; border: 1px solid rgba(128, 128, 128, .45); }
