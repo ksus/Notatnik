@@ -58,6 +58,7 @@
 
   const ICONS = {
     lock: '<rect width="14" height="10" x="5" y="11" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>',
+    title: '<path d="M5 6h14M12 6v13M9 19h6"/>',
     plus: '<path d="M12 5v14M5 12h14"/>',
     check: '<path d="m5 12 5 5 9-10"/>',
     x: '<path d="M18 6 6 18M6 6l12 12"/>',
@@ -2101,7 +2102,11 @@
           icon('check'), 'Sprawdź tekst'),
         h('button', { class: 'btn', type: 'button', dataset: { ai: '1' }, title: 'Wygładzanie stylu zdań bez zmiany treści (AI)', onclick: () => { const id = sheetCtx.id; commitSheet(); $('#sheet').close(); openStyleDialog(id); } },
           icon('pen'), 'Wygładź styl')),
-      h('p', { id: 'sConfHint', class: 'hint conf-hint', hidden: true }, icon('lock', '1em'), ' Tag #poufne: akcje AI (korekta, styl, uzupełnianie studium) są dla tej notatki wyłączone.'),
+      (isArch() || (isRoot && isStudyNode(node))) ? null : h('div', { class: 'pair', style: 'margin-top:.5rem' },
+        h('button', { class: 'btn', type: 'button', dataset: { ai: '1' }, style: 'width:100%', title: 'Krótki tytuł zajmie miejsce notatki, a pełna treść trafi do podwęzła (AI)',
+          onclick: () => { const id = sheetCtx.id; commitSheet(); $('#sheet').close(); createTitleAi(id); } },
+        icon('title'), 'Utwórz tytuł (AI)')),
+      h('p', { id: 'sConfHint', class: 'hint conf-hint', hidden: true }, icon('lock', '1em'), ' Tag #poufne: akcje AI (korekta, styl, tytuł, uzupełnianie studium) są dla tej notatki wyłączone.'),
       (isRoot && isStudyNode(node) && studyInfo(node)) ? h('div', { class: 'two pair', style: 'margin-top:.5rem' },
         h('button', { class: 'btn', type: 'button', dataset: { ai: '1' }, title: 'Wstępnie uzupełnij Zobacz i Zrozum na podstawie tekstu (AI)', onclick: () => { const id = sheetCtx.id; commitSheet(); $('#sheet').close(); openStudyFillDialog(id); } }, icon('book'), 'Uzupełnij (AI)'),
         h('button', { class: 'btn', type: 'button', title: 'Usuń znaczniki 🤖 ze szkiców AI w tym studium', disabled: !countAiDrafts(node), onclick: () => approveAiDrafts(sheetCtx.id) }, icon('check'), 'Zatwierdź 🤖')) : null,
@@ -4044,6 +4049,64 @@ ${nodes.map(note).join('\n')}
         h('button', { class: 'btn', type: 'button', onclick: () => dlg.close() }, 'Anuluj'),
         h('button', { class: 'btn primary', type: 'button', onclick: () => openProofDialog(id, styleCfg(mode)) }, icon('pen'), 'Wygładź'))));
     if (!dlg.open) dlg.showModal();
+  }
+
+  /* ================= Tytuł notatki (AI) =================
+     „Utwórz tytuł (AI)” w oknie notatki: model pisze krótki tytuł na podstawie treści; tytuł zajmuje miejsce notatki, a jej pełny,
+     niezmieniony tekst trafia do pierwszego podwęzła. Gałąź zostaje zwinięta, więc na liście jest jeden krótki wiersz. Zadanie „[ ] …”
+     zachowuje pole wyboru na tytule. Tagi zostają na notatce. „Cofnij” w komunikacie przywraca stan sprzed zmiany. Notatki #poufne
+     nie są wysyłane do AI. Jeśli notatka zmieni się w trakcie oczekiwania na model, tytuł nie jest dodawany. */
+  const TITLE_MIN = 50, TITLE_SEND_MAX = 6000, TITLE_MAX = 80;
+  const TITLE_PROMPT = [
+    'Napisz tytuł dla poniższej notatki.',
+    '',
+    'Zasady:',
+    '- Język polski, najwyżej 8 słów (do 60 znaków).',
+    '- Tytuł nazywa temat lub główną myśl notatki; nie streszcza jej całej i nie zaczyna się od słów „Notatka o”.',
+    '- Zachowaj ważne nazwy własne i odwołania biblijne, jeśli są sednem notatki.',
+    '- Bez cudzysłowów, kropki na końcu, emoji, znaczników Markdown i numeracji.',
+    '- Nie dodawaj niczego, czego nie ma w notatce.',
+    '- Zwróć WYŁĄCZNIE tytuł, w jednej linii.',
+    '',
+    'NOTATKA:',
+  ].join('\n');
+  function cleanTitle(raw) {
+    let s = cleanAiMd(raw).split('\n').map((l) => l.trim()).find(Boolean) || '';
+    s = s.replace(/\*\*|__|`/g, '').replace(/^(?:#{1,6}\s+|[-*•]\s+|\d+[.)]\s+)/, '').replace(/^(?:tytuł|title)\s*:\s*/i, '')
+      .replace(/^[*"'„“”«»‘’\s]+|[*"'„“”«»‘’\s]+$/g, '').replace(/\s+/g, ' ').trim().replace(/[.。]+$/, '').replace(/[*"'„“”«»‘’\s]+$/g, '');
+    if (s.length > TITLE_MAX) { s = s.slice(0, TITLE_MAX); const sp = s.lastIndexOf(' '); if (sp > 30) s = s.slice(0, sp); }
+    return s;
+  }
+  let titleCtrl = null;
+  async function createTitleAi(id) {
+    const loc = locate(id); if (!loc) return;
+    if (aiBlocked(id)) return;
+    const original = loc.node.text;
+    const task = taskOf(original);
+    const body = task ? task.rest : original;
+    if (plain(body).length < TITLE_MIN) { toast('Ta notatka jest już krótka — tytuł nie jest potrzebny.'); return; }
+    if (titleCtrl) titleCtrl.abort();
+    const ctrl = titleCtrl = new AbortController();
+    const wait = (m) => toast(m, { duration: 0, action: 'Anuluj', onAction: () => ctrl.abort() });
+    wait('Tworzę tytuł…');
+    try {
+      const input = { text: plain(body).slice(0, TITLE_SEND_MAX), prompt: TITLE_PROMPT, temp: 0.3 };
+      const raw = aiCfg.provider === 'ollama' ? await askOllama(input, ctrl.signal) : await askGemini(input, ctrl.signal, wait);
+      const title = cleanTitle(raw);
+      if (!title) throw new Error('Model nie zwrócił tytułu.');
+      const cur = locate(id);
+      if (!cur || cur.node.text !== original) { toast('Notatka zmieniła się w trakcie — tytuł nie został dodany.', { duration: 6000 }); return; }
+      if (isConfidential(id)) { toast('Notatka dostała tag #poufne — tytuł nie został dodany.', { duration: 6000 }); return; }
+      destructive('Dodano tytuł; pełna treść jest w podwęźle.', () => {
+        const n = cur.node;
+        n.children.unshift({ id: uid(), text: body, created: new Date().toISOString(), tags: [], collapsed: false, fav: false, archived: false, children: [] });
+        n.text = (task ? (task.done ? '[x] ' : '[ ] ') : '') + title;
+        n.collapsed = true;
+      });
+    } catch (e) {
+      if (e && e.name === 'AbortError') { if (titleCtrl === ctrl) toast('Anulowano.', { duration: 2000 }); return; }
+      toast(e && e.message ? e.message : 'Nie udało się utworzyć tytułu.', { duration: 8000 });
+    } finally { if (titleCtrl === ctrl) titleCtrl = null; }
   }
 
   /* ================= Uzupełnianie studium 3xZ (AI) =================
