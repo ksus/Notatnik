@@ -17,6 +17,7 @@
     { id: 'amber', name: 'Bursztyn', c: ['#a35a00', '#f0b840'] },
     { id: 'graphite', name: 'Grafit', c: ['#3a4048', '#c4c9d0'] },
     { id: 'paper', name: 'Papier', c: ['#7a4a1d', '#d9a46b'] },
+    { id: 'magenta', name: 'Magenta', c: ['#d6006f', '#ff5cae'] },
   ];
   const DEFAULT_SETTINGS = { theme: 'system', palette: 'blue', fontSize: 17, exportStyle: 'dashes', autoNest: true, keepAwake: false, studiesCollapsed: false, notesCollapsed: false, sermonsCollapsed: false, bkSince: 0, lastExternalBackup: 0, lastFileBackup: 0, bkRemindedAt: 0, bkRemindDays: 0, shareInstant: false, pulpitFs: 24, pulpitTheme: 'dark', pulpitGoal: 0, pulpitWpm: 120, pulpitFocus: true };
   const FS_MIN = 13;
