@@ -773,3 +773,26 @@ select.grp-select { appearance: none; -webkit-appearance: none; text-align: cent
 .save-err { position: fixed; left: 0; right: 0; top: 0; z-index: 9000; display: flex; gap: .75rem; align-items: center; justify-content: space-between;
   padding: calc(.6rem + env(safe-area-inset-top)) 1rem .6rem; background: #b3261e; color: #fff; font-size: .9rem; line-height: 1.35; }
 .save-err .toast-btn { flex: none; color: #fff; border: 1px solid rgba(255,255,255,.7); border-radius: .5rem; padding: .35rem .7rem; background: transparent; font: inherit; }
+
+/* Wyszukiwanie: lista wyników (nagłówek notatki + wycinki z podświetloną frazą) */
+.results { padding: .25rem .6rem 1rem; }
+.res-count { margin: .4rem .3rem; font-size: .8rem; color: var(--muted); }
+.res-group { margin: .5rem 0; background: var(--surface); border: 1px solid var(--line); border-radius: .9rem; overflow: hidden; }
+.res-group button { display: block; width: 100%; text-align: left; background: none; border: 0; color: inherit; font: inherit; cursor: pointer; }
+.res-head { padding: .65rem .8rem .5rem; }
+.res-head:active, .res-snip:active, .res-more:active { background: var(--surface-2); }
+.res-title { display: block; font-weight: 650; overflow-wrap: anywhere; }
+.res-head .meta { margin-top: .25rem; }
+.res-snip { padding: .45rem .8rem .45rem 1.1rem; border-top: 1px solid var(--line); font-size: .92rem; line-height: 1.4; }
+.res-path { display: block; font-size: .72rem; color: var(--muted); margin-bottom: .1rem; }
+.res-text { display: block; overflow-wrap: anywhere; color: var(--ink); }
+.res-more { padding: .45rem .8rem; border-top: 1px solid var(--line); font-size: .82rem; color: var(--accent); }
+mark { background: rgba(255, 208, 0, .5); color: inherit; border-radius: .2em; padding: 0 .08em; }
+:root[data-theme="dark"] mark { background: rgba(255, 200, 40, .38); }
+.chip.hit { outline: 2px solid var(--accent); }
+
+/* #poufne */
+.chip.conf { background: var(--danger-soft); color: var(--danger); }
+.chip.conf svg { margin-right: .05rem; }
+.conf-hint { color: var(--danger); display: flex; gap: .3rem; align-items: center; margin: .35rem 0 0; }
+.conf-hint[hidden] { display: none; }

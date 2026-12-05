@@ -4,6 +4,7 @@
   /* ================= Stałe i stan ================= */
   const KEY_NOTES = 'drzewko.notes.v1';
   const KEY_SETTINGS = 'drzewko.settings.v1';
+  const CONF_TAG = 'poufne';                // wbudowany tag: notatki z tym tagiem nigdy nie trafiają do AI
   const KEY_REV = 'drzewko.rev.v1';        // znacznik ostatniego zapisu notatek (wykrywanie zmian z innego okna)
   let myRev = '';                           // znacznik zapisu, który zna to okno
   const newRev = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
@@ -46,6 +47,7 @@
   }
 
   const ICONS = {
+    lock: '<rect width="14" height="10" x="5" y="11" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>',
     plus: '<path d="M12 5v14M5 12h14"/>',
     check: '<path d="m5 12 5 5 9-10"/>',
     x: '<path d="M18 6 6 18M6 6l12 12"/>',
@@ -90,6 +92,10 @@
       class: 'ico',
       html: `<svg viewBox="0 0 24 24" width="${size}" height="${size}" fill="${filled ? 'currentColor' : 'none'}" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[name]}</svg>`,
     });
+
+  // chip tagu; #poufne ma kłódkę
+  const tagChip = (t) => h('span', { class: 'chip' + (t === CONF_TAG ? ' conf' : ''), title: t === CONF_TAG ? 'Notatka poufna — akcje AI są wyłączone' : null },
+    t === CONF_TAG ? icon('lock', '.85em') : null, '#' + t);
 
   /* ----- daty ----- */
   const dtFmt = new Intl.DateTimeFormat('pl-PL', { dateStyle: 'short', timeStyle: 'short' });
@@ -796,7 +802,7 @@
       const b = BUILTIN_GROUPS.find((x) => x.key === g.key);
       const tag = b ? b.tag : cleanTag(g.tag || '');
       const key = String(g.key || '').slice(0, 24);
-      if (!tag || !key || key === 'notes' || out.some((x) => x.key === key || x.tag === tag)) continue;
+      if (!tag || !key || key === 'notes' || tag === CONF_TAG || out.some((x) => x.key === key || x.tag === tag)) continue;
       const color = GROUP_COLORS.some((c) => c[0] === g.color) ? g.color : (g.color === '' ? '' : (b ? b.color : ''));
       out.push({ key, tag, name: String(g.name || '').trim().slice(0, 40) || (b ? b.name : tag), color, ...(b ? { builtin: true } : { collapsed: g.collapsed === true }) });
     }
@@ -945,11 +951,108 @@
   };
   const textMatch = (n, q) => !q || searchText(n).includes(q) || n.tags.some((t) => t.includes(q));
 
+  /* ================= Wyniki wyszukiwania =================
+     Wyszukiwanie tekstu pokazuje płaską listę wyników zamiast drzewa: nagłówek = notatka główna, pod nim wycinki tekstu
+     ze znalezioną frazą (podświetloną). Dotknięcie nagłówka lub wycinka otwiera notatkę w jej widoku wątku.
+     Same tagi / ulubione (bez tekstu) filtrują jak dotąd drzewo. */
+  const RES_MAX = 300, RES_SNIPS = 4;
+  const resExpanded = new Set();   // notatki z rozwiniętą pełną listą wycinków
+  const clip = (s, n) => (s.length > n ? s.slice(0, n - 1).trimEnd() + '…' : s);
+
+  function markFrag(text, q) {
+    const low = text.toLowerCase();
+    if (!q || low.length !== text.length) return [text];
+    const out = []; let pos = 0;
+    for (let i = low.indexOf(q); i >= 0; i = low.indexOf(q, pos)) {
+      if (i > pos) out.push(text.slice(pos, i));
+      out.push(h('mark', {}, text.slice(i, i + q.length)));
+      pos = i + q.length;
+    }
+    if (pos < text.length) out.push(text.slice(pos));
+    return out;
+  }
+  // wycinek wokół pierwszego trafienia (ok. 45 znaków przed i 95 po), cięty na granicach słów
+  function snippetFrag(n, q) {
+    const txt = plain(n.text), low = txt.toLowerCase();
+    const i = low.length === txt.length ? low.indexOf(q) : -1;
+    if (i < 0) return [clip(txt, 140)];   // trafienie tylko w tagu
+    let a = Math.max(0, i - 45), b = Math.min(txt.length, i + q.length + 95);
+    if (a > 0) { const sp = txt.indexOf(' ', a); if (sp >= 0 && sp < i) a = sp + 1; }
+    if (b < txt.length) { const sp = txt.lastIndexOf(' ', b); if (sp > i + q.length) b = sp; }
+    return [a > 0 ? '… ' : '', ...markFrag(txt.slice(a, b), q), b < txt.length ? ' …' : ''];
+  }
+  function closeSearchUi() {
+    state.filter = { open: false, q: '', tag: null, fav: false };
+    $('#fInput').value = '';
+  }
+  // wynik → widok wątku: wpis bez podgałęzi otwiera wątek rodzica (z podświetleniem wpisu), wpis z podgałęziami — jego własny wątek
+  function openResult(n) {
+    const l = locate(n.id); if (!l) return;
+    if (isArch()) { openNodeSheet(n.id); return; }   // w archiwum nie ma widoku wątku
+    let id = n.id, flashId = null;
+    if (!n.children.length) {
+      if (!l.parent) { openNodeSheet(n.id); return; }   // pusta notatka główna: nie ma czego pokazywać w wątku
+      id = l.parent.id; flashId = n.id;
+    }
+    closeSearchUi();
+    enterNode(id);
+    if (flashId) setTimeout(() => flash(flashId), 250);
+  }
+
+  function renderResults(tree, q) {
+    const found = []; let total = 0, capped = false;
+    for (const root of viewRoots()) {
+      if (!rootPasses(root) || capped) continue;
+      const hits = [];
+      const walk = (n, depth, trail) => {
+        if (capped) return;
+        if (textMatch(n, q)) { if (total >= RES_MAX) { capped = true; return; } hits.push({ n, depth, trail }); total++; }
+        for (const c of n.children) walk(c, depth + 1, depth === 0 ? [] : [...trail, n]);
+      };
+      walk(root, 0, []);
+      if (hits.length) found.push({ root, hits });
+    }
+    if (!found.length) { tree.replaceChildren(h('div', { class: 'empty' }, h('p', {}, 'Brak pasujących notatek.'))); return; }
+
+    const wrap = h('div', { class: 'results', role: 'list' },
+      h('p', { class: 'res-count', role: 'status', 'aria-live': 'polite' },
+        `${total}${capped ? '+' : ''} ${plPlural(total, 'wynik', 'wyniki', 'wyników')} w ${found.length} ${found.length === 1 ? 'notatce' : 'notatkach'}`));
+    for (const { root, hits } of found) {
+      const rest = hits.filter((x) => x.depth > 0);
+      const open = resExpanded.has(root.id);
+      const sec = h('section', { class: 'res-group', role: 'listitem' },
+        h('button', { class: 'res-head', type: 'button', title: root.children.length || isArch() ? 'Otwórz notatkę' : 'Edytuj notatkę', onclick: () => openResult(root) },
+          h('span', { class: 'res-title' }, ...markFrag(plain(root.text), q)),
+          h('span', { class: 'meta' },
+            ...root.tags.map((t) => { const c = tagChip(t); if (t.includes(q)) c.classList.add('hit'); return c; }),
+            root.fav ? h('span', { class: 'fav-mark', role: 'img', 'aria-label': 'Ulubione' }, icon('star', '1.1em', true)) : null,
+            h('time', { datetime: root.created }, fmtDate(root.created)))));
+      for (const x of (open ? rest : rest.slice(0, RES_SNIPS))) {
+        const trail = x.trail.map((t) => clip(plain(t.text), 28));
+        sec.append(h('button', { class: 'res-snip', type: 'button', onclick: () => openResult(x.n) },
+          trail.length ? h('span', { class: 'res-path' }, (trail.length > 2 ? '… › ' : '') + trail.slice(-2).join(' › ')) : null,
+          h('span', { class: 'res-text' }, ...snippetFrag(x.n, q))));
+      }
+      if (rest.length > RES_SNIPS) {
+        sec.append(h('button', { class: 'res-more', type: 'button', onclick: () => { if (open) resExpanded.delete(root.id); else resExpanded.add(root.id); render(); } },
+          open ? 'Pokaż mniej' : `Pokaż jeszcze ${rest.length - RES_SNIPS}`));
+      }
+      wrap.append(sec);
+    }
+    if (capped) wrap.append(h('p', { class: 'res-count' }, `Pokazano pierwsze ${RES_MAX} wyników — zawęź szukaną frazę.`));
+    tree.replaceChildren(wrap);
+  }
+
   /* ================= Render ================= */
   function render() {
     const tree = $('#tree');
     const filtering = isFiltering();
     const q = filterQuery();
+    if (filtering && q) {   // wyszukiwanie tekstu: lista wyników zamiast drzewa
+      renderResults(tree, q);
+      renderChrome(); renderFilterBar(); updateComposer();
+      return;
+    }
     const memo = new Map();
     const hasMatch = (n) => {   // czy któryś potomek pasuje do wyszukiwanego tekstu
       if (memo.has(n.id)) return memo.get(n.id);
@@ -1089,6 +1192,13 @@
     for (let l = locate(id); l; l = l.parent ? locate(l.parent.id) : null) arr.unshift(l.node);
     return arr;
   }
+  // poufność: tag #poufne na notatce głównej obejmuje całą jej gałąź; takie notatki nigdy nie są wysyłane do AI
+  const isConfidential = (id) => { const r = pathTo(id)[0]; return !!r && r.tags.includes(CONF_TAG); };
+  function aiBlocked(id) {
+    if (!isConfidential(id)) return false;
+    toast('Ta notatka ma tag #poufne — akcje AI są dla niej wyłączone.', { duration: 5000 });
+    return true;
+  }
   function setFocus(id, anim) {
     state.focusId = id; state.targetId = id;
     $('#main').scrollTop = 0;
@@ -1143,7 +1253,7 @@
           renderInline(task ? task.rest : n.text)),
         h('button', { class: 'icon-btn', type: 'button', title: 'Tryb kazalnicy', 'aria-label': 'Tryb kazalnicy', onclick: () => openPulpit(n.id) }, icon('pulpit'))),
       isRoot ? h('div', { class: 'meta focus-meta' },
-        ...n.tags.map((t) => h('span', { class: 'chip' }, '#' + t)),
+        ...n.tags.map(tagChip),
         h('button', { class: 'fav-btn' + (n.fav ? ' on' : ''), type: 'button', 'aria-pressed': String(!!n.fav),
           title: n.fav ? 'Usuń z ulubionych' : 'Dodaj do ulubionych', 'aria-label': n.fav ? 'Usuń z ulubionych' : 'Dodaj do ulubionych',
           onclick: () => { n.fav = !n.fav; saveNotes(); render(); } }, icon('star', '1.15em', !!n.fav)),
@@ -1186,7 +1296,7 @@
             renderInline(task ? task.rest : n.text));
         })(),
         h('span', { class: 'meta' },
-          depth === 0 ? n.tags.map((t) => h('span', { class: 'chip' }, '#' + t)) : null,
+          depth === 0 ? n.tags.map(tagChip) : null,
           depth === 0 ? studyChip(n) : null,
           depth === 0 && n.fav ? h('span', { class: 'fav-mark', role: 'img', 'aria-label': 'Ulubione', title: 'Ulubione' }, icon('star', '1.1em', true)) : null,   // ★ w wierszu tagów, po tagach
           // licznik ukrytych podwęzłów jest tylko informacją (nie przycisk) — dotknięcie go nie blokuje przeciągania; rozwija strzałka po lewej
@@ -1852,14 +1962,24 @@
     saveNotes();
   }
 
+  // przyciski AI w oknie notatki są wyłączone, gdy notatka jest poufna (tag z listy w oknie albo tag notatki głównej)
+  function syncAiButtons() {
+    const l = sheetCtx && locate(sheetCtx.id); if (!l) return;
+    const conf = l.depth === 0 ? sheetCtx.tags.includes(CONF_TAG) : isConfidential(sheetCtx.id);
+    document.querySelectorAll('#sheet [data-ai]').forEach((b) => { b.disabled = conf; });
+    const hint = $('#sConfHint'); if (hint) hint.hidden = !conf;
+  }
   function renderSheetTags() {
     const box = $('#sTags'), sug = $('#sSuggest');
-    if (!box) return;
-    box.replaceChildren(...sheetCtx.tags.map((t) =>
-      h('span', { class: 'chip' }, '#' + t,
-        h('button', { class: 'x', type: 'button', 'aria-label': 'Usuń tag ' + t,
-          onclick: () => { sheetCtx.tags = sheetCtx.tags.filter((x) => x !== t); renderSheetTags(); } }, icon('x', '.9em')))));
-    const suggestions = allTags().map((x) => x.tag).filter((t) => !sheetCtx.tags.includes(t)).slice(0, 12);
+    if (!box) { syncAiButtons(); return; }
+    box.replaceChildren(...sheetCtx.tags.map((t) => {
+      const c = tagChip(t);
+      c.append(h('button', { class: 'x', type: 'button', 'aria-label': 'Usuń tag ' + t,
+        onclick: () => { sheetCtx.tags = sheetCtx.tags.filter((x) => x !== t); renderSheetTags(); } }, icon('x', '.9em')));
+      return c;
+    }));
+    syncAiButtons();
+    const suggestions = uniq([CONF_TAG, ...allTags().map((x) => x.tag)]).filter((t) => !sheetCtx.tags.includes(t)).slice(0, 12);
     sug.replaceChildren(...suggestions.map((t) =>
       h('button', { class: 'chip suggest', type: 'button',
         onclick: () => { sheetCtx.tags.push(t); renderSheetTags(); } }, '+ #' + t)));
@@ -1948,12 +2068,13 @@
         h('button', { class: 'btn', type: 'button', title: `Tryb kazalnicy (ok. ${pulpitMinutes(node)} min)`, onclick: () => { const id = sheetCtx.id; commitSheet(); $('#sheet').close(); openPulpit(id); } },
           icon('pulpit'), 'Kazalnica')),
       h('div', { class: 'two pair', style: 'margin-top:.5rem' },
-        h('button', { class: 'btn', type: 'button', title: 'Korekta literówek i błędów w tej notatce i jej gałęziach (AI)', onclick: () => { const id = sheetCtx.id; commitSheet(); $('#sheet').close(); openProofDialog(id); } },
+        h('button', { class: 'btn', type: 'button', dataset: { ai: '1' }, title: 'Korekta literówek i błędów w tej notatce i jej gałęziach (AI)', onclick: () => { const id = sheetCtx.id; commitSheet(); $('#sheet').close(); openProofDialog(id); } },
           icon('check'), 'Sprawdź tekst'),
-        h('button', { class: 'btn', type: 'button', title: 'Wygładzanie stylu zdań bez zmiany treści (AI)', onclick: () => { const id = sheetCtx.id; commitSheet(); $('#sheet').close(); openStyleDialog(id); } },
+        h('button', { class: 'btn', type: 'button', dataset: { ai: '1' }, title: 'Wygładzanie stylu zdań bez zmiany treści (AI)', onclick: () => { const id = sheetCtx.id; commitSheet(); $('#sheet').close(); openStyleDialog(id); } },
           icon('pen'), 'Wygładź styl')),
+      h('p', { id: 'sConfHint', class: 'hint conf-hint', hidden: true }, icon('lock', '1em'), ' Tag #poufne: akcje AI (korekta, styl, uzupełnianie studium) są dla tej notatki wyłączone.'),
       (isRoot && isStudyNode(node) && studyInfo(node)) ? h('div', { class: 'two pair', style: 'margin-top:.5rem' },
-        h('button', { class: 'btn', type: 'button', title: 'Wstępnie uzupełnij Zobacz i Zrozum na podstawie tekstu (AI)', onclick: () => { const id = sheetCtx.id; commitSheet(); $('#sheet').close(); openStudyFillDialog(id); } }, icon('book'), 'Uzupełnij (AI)'),
+        h('button', { class: 'btn', type: 'button', dataset: { ai: '1' }, title: 'Wstępnie uzupełnij Zobacz i Zrozum na podstawie tekstu (AI)', onclick: () => { const id = sheetCtx.id; commitSheet(); $('#sheet').close(); openStudyFillDialog(id); } }, icon('book'), 'Uzupełnij (AI)'),
         h('button', { class: 'btn', type: 'button', title: 'Usuń znaczniki 🤖 ze szkiców AI w tym studium', disabled: !countAiDrafts(node), onclick: () => approveAiDrafts(sheetCtx.id) }, icon('check'), 'Zatwierdź 🤖')) : null,
 
       h('div', { class: 'field' },
@@ -2192,6 +2313,7 @@
   const eachNode = (list, fn) => { for (const n of list) { fn(n); eachNode(n.children, fn); } };
 
   async function doRenameTag(from, to) {
+    if (from === CONF_TAG) { toast('Tagu #poufne nie można przemianować — to wbudowany znacznik poufności.'); return; }
     const target = allTags(state.roots).find((x) => x.tag === to);
     if (target) {
       const ok = await ask({ title: `Scalić #${from} z #${to}?`, message: `Notatki z tagiem #${from} dostaną #${to} (tag #${from} zniknie).`,
@@ -2208,6 +2330,7 @@
   }
 
   async function doRemoveTag(tag) {
+    if (tag === CONF_TAG) { toast('Tagu #poufne nie można usunąć hurtem — zdejmij go z konkretnej notatki w jej oknie.'); return; }
     const ok = await ask({ title: `Usunąć tag #${tag}?`, message: 'Tag zostanie zdjęty ze wszystkich notatek (także z archiwum). Treść notatek się nie zmieni.',
       actions: [{ value: 'ok', label: 'Usuń tag', kind: 'danger' }, { value: '', label: 'Anuluj' }] });
     if (!ok) return;
@@ -2222,6 +2345,7 @@
   function addGroup(rawTag) {
     const tag = cleanTag(rawTag);
     if (!tag) { toast('Wpisz nazwę tagu (litery, cyfry, - lub _).'); return false; }
+    if (tag === CONF_TAG) { toast('#poufne to znacznik poufności, nie może być grupą.'); return false; }
     if (groups().some((g) => g.tag === tag)) { toast(`Grupa z tagiem #${tag} już istnieje.`); return false; }
     state.settings.groups = sanitizeGroups([...groups(), { key: 'g' + uid().slice(0, 8), tag, name: tag.charAt(0).toUpperCase() + tag.slice(1).replace(/[-_]+/g, ' '),
       color: (GROUP_COLORS.find((c) => !groups().some((g) => g.color === c[0])) || GROUP_COLORS[0])[0] }]);
@@ -2259,7 +2383,7 @@
     const prev = dlg.querySelector('.tg-body'), top = prev ? prev.scrollTop : 0;
     const gs = groups(), tags = allTags(state.roots);
     if (tgColorFor && !gs.some((g) => g.key === tgColorFor)) tgColorFor = null;
-    const locked = (t) => BUILTIN_GROUPS.some((b) => b.tag === t);
+    const locked = (t) => t === CONF_TAG || BUILTIN_GROUPS.some((b) => b.tag === t);
 
     const setColor = (g, c) => { g.color = c; tgColorFor = null; saveSettings(); render(); renderTagsDialog(); };
     const groupRow = (g, i) => h('div', { class: 'tg-grp' }, h('div', { class: 'tg-row' },
@@ -3731,6 +3855,7 @@ ${nodes.map(note).join('\n')}
 
   async function openProofDialog(id, cfg = PROOF_CFG) {
     const loc = locate(id); if (!loc) return;
+    if (aiBlocked(id)) return;
     const dlg = getProofDlg();
     const show = () => { if (!dlg.open) dlg.showModal(); };
     // spłaszczenie gałęzi: [{ n, node, ctx, depth }]
@@ -3873,6 +3998,7 @@ ${nodes.map(note).join('\n')}
 
   function openStyleDialog(id) {
     const loc = locate(id); if (!loc) return;
+    if (aiBlocked(id)) return;
     const dlg = getProofDlg();
     let mode = STYLE_MODES[aiCfg.styleMode] ? aiCfg.styleMode : 'light';
     const desc = h('p', { class: 'hint' }, STYLE_MODES[mode].desc);
@@ -4007,6 +4133,7 @@ ${nodes.map(note).join('\n')}
 
   async function openStudyFillDialog(rootId) {
     const loc = locate(rootId); if (!loc) return;
+    if (aiBlocked(rootId)) return;
     const si = studyInfo(loc.node);
     if (!si) { toast('To nie jest studium 3xZ.'); return; }
     let dlg = document.getElementById('studyFillDlg');
