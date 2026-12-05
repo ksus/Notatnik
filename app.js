@@ -4958,6 +4958,10 @@ ${nodes.map(note).join('\n')}
         action: 'Odśwież', duration: 0, onAction: () => reg.waiting && reg.waiting.postMessage('SKIP_WAITING'),
       });
       if (reg.waiting && navigator.serviceWorker.controller) prompt();
+      // PWA wznawiana z tła nie przeładowuje strony, więc przeglądarka nie sprawdza sama nowego sw.js — pytamy ręcznie
+      const check = () => { if (navigator.onLine) reg.update().catch(() => {}); };
+      document.addEventListener('visibilitychange', () => { if (!document.hidden) check(); });
+      setInterval(check, 30 * 60 * 1000);
       reg.addEventListener('updatefound', () => {
         const w = reg.installing; if (!w) return;
         w.addEventListener('statechange', () => { if (w.state === 'installed' && navigator.serviceWorker.controller) prompt(); });
