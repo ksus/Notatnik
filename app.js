@@ -1175,6 +1175,9 @@
     // nagłówek: w widoku wątku ← i tytuł bieżącej notatki zamiast logo
     const fo = (arch || isFiltering()) ? null : focusInfo(), h1 = $('.top h1');
     if (h1Default === null) h1Default = h1.innerHTML;
+    // w widoku wątku na pasku: kazalnica i podgląd HTML zamiast archiwum i szukania
+    $('#btnPulpit').hidden = $('#btnDocView').hidden = !fo;
+    $('#btnArchive').hidden = $('#btnSearch').hidden = !!fo;
     if (fo) {
       h1.classList.add('in-focus');
       h1.replaceChildren(
@@ -1283,7 +1286,7 @@
       h('div', { class: 'focus-row' },
         h('button', { class: 'focus-title' + (task && task.done ? ' done' : ''), type: 'button', title: 'Edytuj notatkę', onclick: () => openNodeSheet(n.id) },
           renderInline(task ? task.rest : n.text)),
-        h('button', { class: 'icon-btn', type: 'button', title: 'Tryb kazalnicy', 'aria-label': 'Tryb kazalnicy', onclick: () => openPulpit(n.id) }, icon('pulpit'))),
+        ),
       isRoot ? h('div', { class: 'meta focus-meta' },
         ...n.tags.map(tagChip),
         h('button', { class: 'fav-btn' + (n.fav ? ' on' : ''), type: 'button', 'aria-pressed': String(!!n.fav),
@@ -4858,6 +4861,10 @@ ${nodes.map(note).join('\n')}
     document.addEventListener('visibilitychange', updateWakeLock);
     updateWakeLock();
 
+    $('#btnPulpit').append(icon('pulpit'));
+    $('#btnDocView').append(icon('file'));
+    $('#btnPulpit').addEventListener('click', () => { const fo = focusActive(); if (fo) openPulpit(fo.node.id); });
+    $('#btnDocView').addEventListener('click', openDocView);
     $('#btnArchive').append(icon('archive'));
     $('#btnArchive').addEventListener('click', () => setView(isArch() ? 'main' : 'archive'));
     $('#btnSearch').append(icon('search'));

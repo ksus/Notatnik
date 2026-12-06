@@ -75,6 +75,7 @@ input { font: inherit; color: inherit; }
 }
 .logo-btn:active { background: var(--accent-soft); }
 .actions { display: flex; gap: .1rem; }
+.actions [hidden] { display: none !important; }
 .icon-btn {
   width: max(44px, 2.6rem); height: max(44px, 2.6rem);
   display: inline-flex; align-items: center; justify-content: center;
