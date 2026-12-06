@@ -91,6 +91,8 @@
     file: '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M9 13h6M9 17h6"/>',
     pen: '<path d="M4 20l4-1 11-11a2.1 2.1 0 0 0-3-3L5 16l-1 4z"/><path d="M14 7l3 3"/>',
     camera: '<path d="M4 8h3l2-3h6l2 3h3a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1z"/><circle cx="12" cy="13.5" r="3.5"/>',
+    save: '<path d="M5 3h11l4 4v13a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1z"/><path d="M8 3v5h7V3M8 21v-7h8v7"/>',
+    top: '<path d="M12 19V5M6 11l6-6 6 6"/>',
     edit: '<path d="M4 20h4L19 9l-4-4L4 16z"/><path d="m13.5 6.5 4 4"/>',
     pulpit: '<path d="M4 4h16v10H4z"/><path d="M12 14v6M8 20h8"/>',
     play: '<path d="M7 4.5v15l12-7.5z"/>',
@@ -3136,7 +3138,7 @@ ${nodes.map(note).join('\n')}
         put(p, p, `\n${m[1]}${mk} ${m[5] ? '[ ] ' : ''}`);
       }
     });
-    const saveBtn = h('button', { class: 'btn md-save', type: 'button', onclick: save }, icon('check'), 'Zapisz');
+    const saveBtn = h('button', { class: 'icon-btn md-save', type: 'button', title: 'Zapisz (Ctrl+S)', 'aria-label': 'Zapisz', onclick: save }, icon('save'));
     const el = h('div', { class: 'mapview mdedit', role: 'dialog', 'aria-label': 'Edytor Markdown' },
       h('div', { class: 'mv-bar' },
         h('b', { class: 'mv-title' }, 'Edycja: ' + plain(fo.node.text)),
@@ -5011,6 +5013,22 @@ ${nodes.map(note).join('\n')}
     document.addEventListener('visibilitychange', updateWakeLock);
     updateWakeLock();
 
+    // „Wróć na górę”: pojawia się po dłuższym przewinięciu w dół, gdy zaczniesz przewijać w górę; dotknięcie przewija na początek
+    {
+      const main = $('#main'), btn = $('#toTop'); let last = 0, up = 0, going = false;
+      btn.append(icon('top', 22));
+      const show = (v) => btn.classList.toggle('show', v);
+      main.addEventListener('scroll', () => {
+        const y = main.scrollTop, d = y - last; last = y;
+        if (going) { if (y <= 2) going = false; return; }
+        if (y < main.clientHeight * 0.8) { up = 0; show(false); return; }
+        if (d < 0) { up -= d; if (up > 50) show(true); } else if (d > 0) { up = 0; show(false); }
+      }, { passive: true });
+      btn.addEventListener('click', () => {
+        going = true; show(false); up = 0;
+        main.scrollTo({ top: 0, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+      });
+    }
     $('#btnEdit').append(icon('edit'));
     $('#btnEdit').addEventListener('click', openMdEdit);
     $('#btnPulpit').append(icon('pulpit'));
