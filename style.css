@@ -944,3 +944,14 @@ mark { background: rgba(255, 208, 0, .5); color: inherit; border-radius: .2em; p
   border: 2px solid var(--line); border-radius: .85rem; font-size: .8rem; font-weight: 600; }
 .pal.on { border-color: var(--accent); color: var(--accent); }
 .pal-dot { width: 2rem; height: 2rem; border-radius: 50%; border: 1px solid rgba(128, 128, 128, .45); }
+
+/* ===== Edytor Markdown ===== */
+.md-tools { flex: none; display: flex; align-items: center; gap: .15rem; padding: .3rem .5rem; overflow-x: auto; border-bottom: 1px solid var(--line); background: var(--surface); }
+.md-tools button { flex: none; min-width: 2.6rem; height: 2.6rem; border: 0; border-radius: .55rem; background: transparent; color: var(--ink); font: inherit; font-size: 1.05rem; display: grid; place-items: center; cursor: pointer; }
+.md-tools button:active { background: var(--surface-2); }
+.md-tools .sep { flex: none; width: 1px; height: 1.5rem; background: var(--line); margin: 0 .25rem; }
+.md-hl { background: var(--accent-soft); padding: 0 .2rem; border-radius: .2rem; font-weight: 600; }
+.md-ta { flex: 1 1 auto; width: 100%; min-height: 0; border: 0; outline: 0; resize: none; padding: .8rem .9rem; background: var(--bg); color: var(--ink);
+  font: 16px/1.55 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; tab-size: 2; }
+.md-status { flex: none; padding: .3rem .9rem calc(.3rem + env(safe-area-inset-bottom)); font-size: .78rem; color: var(--muted); border-top: 1px solid var(--line); background: var(--surface); }
+.md-save { background: var(--accent); color: var(--accent-ink); border-color: transparent; }

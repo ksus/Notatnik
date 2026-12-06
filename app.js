@@ -91,6 +91,7 @@
     file: '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M9 13h6M9 17h6"/>',
     pen: '<path d="M4 20l4-1 11-11a2.1 2.1 0 0 0-3-3L5 16l-1 4z"/><path d="M14 7l3 3"/>',
     camera: '<path d="M4 8h3l2-3h6l2 3h3a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1z"/><circle cx="12" cy="13.5" r="3.5"/>',
+    edit: '<path d="M4 20h4L19 9l-4-4L4 16z"/><path d="m13.5 6.5 4 4"/>',
     pulpit: '<path d="M4 4h16v10H4z"/><path d="M12 14v6M8 20h8"/>',
     play: '<path d="M7 4.5v15l12-7.5z"/>',
     pause: '<path d="M8 5v14M16 5v14"/>',
@@ -1176,7 +1177,7 @@
     const fo = (arch || isFiltering()) ? null : focusInfo(), h1 = $('.top h1');
     if (h1Default === null) h1Default = h1.innerHTML;
     // w widoku wątku na pasku: kazalnica i podgląd HTML zamiast archiwum i szukania
-    $('#btnPulpit').hidden = $('#btnDocView').hidden = !fo;
+    $('#btnEdit').hidden = $('#btnPulpit').hidden = $('#btnDocView').hidden = !fo;
     $('#btnArchive').hidden = $('#btnSearch').hidden = !!fo;
     if (fo) {
       h1.classList.add('in-focus');
@@ -3003,6 +3004,155 @@ ${nodes.map(note).join('\n')}
     window.addEventListener('keydown', onKey, true);
     document.body.append(el);
     docView = { el, onKey };
+  }
+
+  /* ================= Edytor Markdown (przycisk „Edytuj” na pasku w widoku notatki) =================
+     Gałąź otwiera się jako zwykły tekst .md (ten sam format co eksport: # notatka, ## podwęzeł, niżej listy z wcięciem 2 spacje,
+     pod nagłówkiem komentarz z datą i tagami). Po zapisie tekst wraca do drzewa; podwęzły o niezmienionym tekście zachowują
+     id, datę i zwinięcie. Zmiana jest wycofywalna przyciskiem „Cofnij”. */
+  let mdEdit = null;
+  function closeMdEdit(force) {
+    if (!mdEdit) return;
+    if (!force && mdEdit.dirty() && !confirm('Odrzucić niezapisane zmiany?')) return;
+    window.removeEventListener('keydown', mdEdit.onKey, true);
+    if (window.visualViewport) window.visualViewport.removeEventListener('resize', mdEdit.fit);
+    mdEdit.el.remove(); mdEdit = null;
+  }
+  function keepNodeState(fresh, old) {          // przenosi id i stan z dotychczasowych węzłów o tym samym tekście
+    const pool = old.slice();
+    for (const n of fresh) {
+      const i = pool.findIndex((o) => o.text === n.text);
+      if (i < 0) continue;
+      const o = pool.splice(i, 1)[0];
+      n.id = o.id; n.created = o.created; n.collapsed = o.collapsed; n.fav = o.fav; n.archived = o.archived;
+      keepNodeState(n.children, o.children);
+    }
+  }
+  function applyMdEdit(id, text) {
+    const l = locate(id);
+    if (!l) { toast('Ta notatka już nie istnieje.'); return false; }
+    const fresh = parseMarkdown(text);
+    if (!fresh.length) { toast('Brak treści do zapisania. Wpisz co najmniej tytuł (# Tytuł).'); return false; }
+    destructive('Zapisano zmiany z edytora', () => {
+      const n = l.node, f = fresh[0], isRoot = !l.parent;
+      keepNodeState(f.children, n.children);
+      n.text = f.text.slice(0, 2000); n.children = f.children;
+      if (isRoot) { n.tags = f.tags; n.fav = f.fav; }
+      if (/^<!--.*\d{4}-\d{2}-\d{2}/m.test(text)) n.created = f.created;
+      const extra = fresh.slice(1);               // dodatkowe nagłówki „# …” stają się kolejnymi notatkami obok
+      if (extra.length) { if (l.parent) extra.forEach((x) => { x.tags = []; }); l.list.splice(l.index + 1, 0, ...extra); }
+    });
+    return true;
+  }
+  function openMdEdit() {
+    if (mdEdit) return;
+    const fo = focusActive(); if (!fo) return;
+    const id = fo.node.id, start = toMarkdown([fo.node]);
+    const ta = h('textarea', { class: 'md-ta', spellcheck: 'false', 'aria-label': 'Treść w formacie Markdown', autocomplete: 'off' });
+    ta.value = start;
+    const stat = h('div', { class: 'md-status' });
+    const upd = () => {
+      const w = (ta.value.match(/\S+/g) || []).length;
+      stat.textContent = `${w} słów · ${ta.value.split('\n').length} linii · Tab: wcięcie, Shift+Tab: cofnij wcięcie`;
+    };
+    // wstawianie przez execCommand zachowuje natywne cofnij/ponów; setRangeText jest zapasowe
+    const put = (from, to, str, a, b) => {
+      ta.focus(); ta.setSelectionRange(from, to);
+      let ok = false; try { ok = document.execCommand('insertText', false, str); } catch (e) { ok = false; }
+      if (!ok || ta.value.slice(from, from + str.length) !== str) ta.setRangeText(str, from, to, 'end');
+      ta.setSelectionRange(a ?? from + str.length, b ?? a ?? from + str.length);
+      upd();
+    };
+    const blockRange = () => {
+      const v = ta.value, a = ta.selectionStart, b = ta.selectionEnd;
+      const s = a === 0 ? 0 : v.lastIndexOf('\n', a - 1) + 1;
+      let e = v.indexOf('\n', b > a && v[b - 1] === '\n' ? b - 1 : b); if (e < 0) e = v.length;
+      return [s, e];
+    };
+    const mapLines = (fn) => {
+      const [s, e] = blockRange(), a = ta.selectionStart, b = ta.selectionEnd;
+      const src = ta.value.slice(s, e), out = fn(src.split('\n')).join('\n');
+      if (out === src) return;
+      if (a === b) { const c = Math.max(s, a + out.length - src.length); put(s, e, out, c); }
+      else put(s, e, out, s, s + out.length);
+    };
+    const wrap = (m) => {
+      const v = ta.value, a = ta.selectionStart, b = ta.selectionEnd, L = m.length;
+      if (a >= L && v.slice(a - L, a) === m && v.slice(b, b + L) === m) put(a - L, b + L, v.slice(a, b), a - L, b - L);
+      else if (b - a >= 2 * L && v.slice(a, a + L) === m && v.slice(b - L, b) === m) put(a, b, v.slice(a + L, b - L), a, b - 2 * L);
+      else put(a, b, m + v.slice(a, b) + m, a + L, b + L);
+    };
+    const BUL = /^(\s*)[-*+]\s/, NUM = /^(\s*)\d+[.)]\s/, TASK = /^(\s*[-*+]\s)\[[ xX]\]\s/;
+    const tools = {
+      indent: () => mapLines((ls) => ls.map((x) => (x.trim() ? '  ' + x : x))),
+      outdent: () => mapLines((ls) => ls.map((x) => x.replace(/^(?: {1,2}|\t)/, ''))),
+      bold: () => wrap('**'), italic: () => wrap('*'), strike: () => wrap('~~'), mark: () => wrap('=='),
+      head: () => mapLines((ls) => {
+        const m = /^(#{1,6})\s+/.exec(ls[0]), n = m ? m[1].length : 0, rest = ls[0].replace(/^#{1,6}\s+/, '');
+        return [(n >= 3 ? '' : '#'.repeat(n + 1) + ' ') + rest, ...ls.slice(1)];
+      }),
+      bullet: () => mapLines((ls) => {
+        const all = ls.filter((x) => x.trim()).every((x) => BUL.test(x));
+        return ls.map((x) => (!x.trim() ? x : all ? x.replace(BUL, '$1') : BUL.test(x) ? x : x.replace(/^(\s*)(?:\d+[.)]\s)?/, '$1- ')));
+      }),
+      number: () => mapLines((ls) => {
+        const all = ls.filter((x) => x.trim()).every((x) => NUM.test(x));
+        let i = 0;
+        return ls.map((x) => (!x.trim() ? x : all ? x.replace(NUM, '$1') : `${x.match(/^\s*/)[0]}${++i}. ${x.replace(/^\s*(?:[-*+]|\d+[.)])?\s?/, '')}`));
+      }),
+      task: () => mapLines((ls) => {
+        const all = ls.filter((x) => x.trim()).every((x) => TASK.test(x));
+        return ls.map((x) => (!x.trim() ? x : all ? x.replace(TASK, '$1') : TASK.test(x) ? x : BUL.test(x) ? x.replace(/^(\s*[-*+]\s)/, '$1[ ] ') : x.replace(/^(\s*)/, '$1- [ ] ')));
+      }),
+    };
+    const btn = (content, title, fn) => h('button', { type: 'button', title, 'aria-label': title,
+      onpointerdown: (e) => e.preventDefault(),     // nie zabieraj fokusu textarea (klawiatura zostaje)
+      onclick: fn }, content);
+    const sep = () => h('span', { class: 'sep', 'aria-hidden': 'true' });
+    const bar = h('div', { class: 'md-tools', role: 'toolbar', 'aria-label': 'Narzędzia Markdown' },
+      btn(icon('outdent'), 'Cofnij wcięcie (Shift+Tab)', tools.outdent), btn(icon('indent'), 'Wcięcie (Tab)', tools.indent), sep(),
+      btn(h('b', {}, 'B'), 'Pogrubienie (Ctrl+B)', tools.bold), btn(h('i', {}, 'I'), 'Kursywa (Ctrl+I)', tools.italic),
+      btn(h('s', {}, 'S'), 'Przekreślenie', tools.strike), btn(h('span', { class: 'md-hl' }, 'H'), 'Zakreślenie', tools.mark), sep(),
+      btn('#', 'Nagłówek (#, ##, ###)', tools.head), btn('•', 'Lista punktowana', tools.bullet), btn('1.', 'Lista numerowana', tools.number),
+      btn('☐', 'Zadanie [ ]', tools.task), sep(),
+      btn('↶', 'Cofnij (Ctrl+Z)', () => { ta.focus(); document.execCommand('undo'); upd(); }),
+      btn('↷', 'Ponów (Ctrl+Y)', () => { ta.focus(); document.execCommand('redo'); upd(); }));
+    const save = () => { if (applyMdEdit(id, ta.value)) closeMdEdit(true); };
+    ta.addEventListener('input', upd);
+    ta.addEventListener('keydown', (e) => {
+      const k = e.key.toLowerCase(), mod = e.ctrlKey || e.metaKey;
+      if (e.key === 'Tab') { e.preventDefault(); (e.shiftKey ? tools.outdent : tools.indent)(); }
+      else if (mod && k === 'b') { e.preventDefault(); tools.bold(); }
+      else if (mod && k === 'i') { e.preventDefault(); tools.italic(); }
+      else if (e.key === 'Enter' && !e.shiftKey && !mod && !e.isComposing && ta.selectionStart === ta.selectionEnd) {
+        // Enter w liście: kontynuuj punkt (numer +1, zadanie z pustym polem); pusty punkt kończy listę
+        const v = ta.value, p = ta.selectionStart, s = p === 0 ? 0 : v.lastIndexOf('\n', p - 1) + 1;
+        const m = /^(\s*)([-*+]|(\d+)([.)]))\s(\[[ xX]\]\s)?/.exec(v.slice(s, p));
+        if (!m || (p === s)) return;
+        e.preventDefault();
+        const lineEnd = v.indexOf('\n', p) < 0 ? v.length : v.indexOf('\n', p);
+        if (v.slice(s, lineEnd).trim() === m[0].trim()) { put(s, lineEnd, m[1]); return; }
+        const mk = m[3] ? `${+m[3] + 1}${m[4]}` : m[2];
+        put(p, p, `\n${m[1]}${mk} ${m[5] ? '[ ] ' : ''}`);
+      }
+    });
+    const saveBtn = h('button', { class: 'btn md-save', type: 'button', onclick: save }, icon('check'), 'Zapisz');
+    const el = h('div', { class: 'mapview mdedit', role: 'dialog', 'aria-label': 'Edytor Markdown' },
+      h('div', { class: 'mv-bar' },
+        h('b', { class: 'mv-title' }, 'Edycja: ' + plain(fo.node.text)),
+        saveBtn,
+        h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Zamknij edytor', title: 'Zamknij (Esc)', onclick: () => closeMdEdit() }, icon('x'))),
+      bar, ta, stat);
+    const fit = () => { const vv = window.visualViewport; if (!vv) return; el.style.top = vv.offsetTop + 'px'; el.style.height = vv.height + 'px'; el.style.bottom = 'auto'; };
+    const onKey = (e) => {
+      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeMdEdit(); }
+      else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') { e.preventDefault(); e.stopPropagation(); save(); }
+    };
+    window.addEventListener('keydown', onKey, true);
+    if (window.visualViewport) window.visualViewport.addEventListener('resize', fit);
+    document.body.append(el); fit(); upd();
+    mdEdit = { el, onKey, fit, dirty: () => ta.value !== start };
+    ta.focus(); ta.setSelectionRange(0, 0);
   }
 
   /* ================= Biblia w Menu: przeglądanie, wstawianie do notatki, start studium 3xZ =================
@@ -4861,6 +5011,8 @@ ${nodes.map(note).join('\n')}
     document.addEventListener('visibilitychange', updateWakeLock);
     updateWakeLock();
 
+    $('#btnEdit').append(icon('edit'));
+    $('#btnEdit').addEventListener('click', openMdEdit);
     $('#btnPulpit').append(icon('pulpit'));
     $('#btnDocView').append(icon('file'));
     $('#btnPulpit').addEventListener('click', () => { const fo = focusActive(); if (fo) openPulpit(fo.node.id); });
