@@ -19,7 +19,7 @@
     { id: 'paper', name: 'Papier', c: ['#7a4a1d', '#d9a46b'] },
     { id: 'magenta', name: 'Magenta', c: ['#d6006f', '#ff5cae'] },
   ];
-  const DEFAULT_SETTINGS = { theme: 'system', palette: 'blue', layout: 'cards', fontSize: 17, exportStyle: 'dashes', autoNest: true, keepAwake: false, studiesCollapsed: false, notesCollapsed: false, sermonsCollapsed: false, bkSince: 0, lastExternalBackup: 0, lastFileBackup: 0, bkRemindedAt: 0, bkRemindDays: 0, shareInstant: false, pulpitFs: 24, pulpitTheme: 'dark', pulpitGoal: 0, pulpitWpm: 120, pulpitFocus: true };
+  const DEFAULT_SETTINGS = { theme: 'system', palette: 'blue', layout: 'cards', fontSize: 17, exportStyle: 'dashes', autoNest: true, keepAwake: false, studiesCollapsed: false, notesCollapsed: false, sermonsCollapsed: false, bkSince: 0, lastExternalBackup: 0, lastFileBackup: 0, bkRemindedAt: 0, bkRemindDays: 0, shareInstant: false, voiceTarget: true, pulpitFs: 24, pulpitTheme: 'dark', pulpitGoal: 0, pulpitWpm: 120, pulpitFocus: true };
   const FS_MIN = 13;
   const FS_MAX = 26;
 
@@ -284,6 +284,7 @@
     state.settings.notesCollapsed = state.settings.notesCollapsed === true;
     state.settings.sermonsCollapsed = state.settings.sermonsCollapsed === true;
     state.settings.shareInstant = state.settings.shareInstant === true;
+    state.settings.voiceTarget = state.settings.voiceTarget !== false;   // domyślnie włączone
     state.settings.groups = sanitizeGroups(state.settings.groups);
     const num = (v, d, lo, hi) => { v = Number(v); return isNaN(v) ? d : Math.min(hi, Math.max(lo, v)); };
     state.settings.pulpitFs = num(state.settings.pulpitFs, 24, 14, 60);
@@ -3765,8 +3766,10 @@ ${nodes.map(note).join('\n')}
     const ctrl = voice.ctrl = new AbortController();
     // bez wybranej notatki model dostaje same tytuły notatek głównych (bez #poufne, bez treści), żeby mógł rozpoznać wskazanie celu z nagrania;
     // istniejące tagi (z tych samych notatek) pomagają dopasować komendę „tag …”
-    const cands = targetId ? [] : voiceCandidates();
-    const tags = allTags(voiceCandidates()).map((x) => x.tag).filter((t) => t !== CONF_TAG).slice(0, 60);
+    // przy wyłączonym „Wskazywaniu celu głosem” (Ustawienia → Zdjęcia i AI) do Google nie idą ani tytuły, ani tagi
+    const share = state.settings.voiceTarget;
+    const cands = targetId || !share ? [] : voiceCandidates();
+    const tags = share ? allTags(voiceCandidates()).map((x) => x.tag).filter((t) => t !== CONF_TAG).slice(0, 60) : [];
     try {
       const audio = await audioForGemini(blob);
       if (audio.data.length > 19 * 1048576) throw new Error('Nagranie jest za duże — nagraj krócej.');
@@ -4046,7 +4049,12 @@ ${nodes.map(note).join('\n')}
       h('h3', {}, 'Notatka ze zdjęcia'),
       segmented('aiprov2', [['gemini', 'Gemini API'], ['ollama', 'Ollama (lokalnie)']], aiCfg.provider, (v) => { aiCfg.provider = v; aiSave(); show(); }),
       gBox, oBox,
-      h('p', { class: 'hint' }, 'Użycie: Menu (⋯) → Notatka ze zdjęcia albo Notatka z tekstu (AI). Teksty w innych językach są tłumaczone na polski. Notatka głosowa: mikrofon przy polu wpisywania (tylko Gemini; do Google idzie dźwięk oraz tytuły notatek głównych bez #poufne).'));
+      h('p', { class: 'hint' }, 'Użycie: Menu (⋯) → Notatka ze zdjęcia albo Notatka z tekstu (AI). Teksty w innych językach są tłumaczone na polski. Notatka głosowa: mikrofon przy polu wpisywania (tylko Gemini).'),
+      h('h3', {}, 'Notatka głosowa'),
+      h('label', { class: 'check' },
+        h('input', { type: 'checkbox', checked: state.settings.voiceTarget ? '' : null, onchange: (e) => { state.settings.voiceTarget = e.target.checked; saveSettings(); } }),
+        h('span', {}, 'Wskazywanie celu głosem i dopasowanie tagów')),
+      h('p', { class: 'hint' }, 'Włączone: razem z nagraniem do Google idą tytuły notatek głównych (bez treści i bez tych z tagiem #poufne) oraz nazwy istniejących tagów, żeby można było powiedzieć „dodaj do kazania niedzielnego” albo „tag kazanie”. Wyłączone: wysyłane jest tylko nagranie, a cel wybierasz sam w pasku lub na liście w podglądzie.'));
   }
 
   let photoCtrl = null;
