@@ -1005,3 +1005,6 @@ mark { background: rgba(255, 208, 0, .5); color: inherit; border-radius: .2em; p
 .trash-main b { font-weight: 600; overflow-wrap: anywhere; }
 .trash-meta { font-size: .8rem; color: var(--muted); }
 .trash-empty { text-align: center; padding: 1.2rem 0; }
+
+/* Układ „Karty”: w widoku wątku (wejście w notatkę) nie ma kart, więc tło ma być takie samo jak w układzie „Lista” */
+:root[data-layout="cards"] #main:has(.focus-head) { background: var(--bg); }
