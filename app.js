@@ -61,6 +61,7 @@
     lock: '<rect width="14" height="10" x="5" y="11" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>',
     title: '<path d="M5 6h14M12 6v13M9 19h6"/>',
     plus: '<path d="M12 5v14M5 12h14"/>',
+    mic: '<path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><path d="M12 19v3"/>',
     check: '<path d="m5 12 5 5 9-10"/>',
     x: '<path d="M18 6 6 18M6 6l12 12"/>',
     open: '<path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/>',
@@ -1652,16 +1653,16 @@
     const el = $('#cInput'); if (!el) return;
     el.style.height = 'auto';
     el.style.height = el.scrollHeight + 'px'; // max-height z CSS ogranicza do 4 wierszy
+    syncAddBtn();
   }
 
   function initComposer() {
-    $('#cAdd').append(icon('plus'));
+    initVoice();
     $('#cOut').append(icon('outdent'));
     $('#cIn').append(icon('indent'));
     $('#cReset').append(icon('x', '1.1em'));
     // przyciski nie zabierają fokusu polu tekstowemu (klawiatura zostaje otwarta)
     for (const b of ['#cAdd', '#cOut', '#cIn', '#cReset']) $(b).addEventListener('mousedown', (e) => e.preventDefault());
-    $('#cAdd').addEventListener('click', () => { submitComposer(); });
     $('#cOut').addEventListener('click', () => { goOut(); });
     $('#cIn').addEventListener('click', () => { goDeeper(); });
     $('#cReset').addEventListener('click', () => { const fo = focusActive(); setTarget(fo ? fo.node.id : null); });
@@ -3578,6 +3579,221 @@ ${nodes.map(note).join('\n')}
     if (!ta.value) ta.focus();
   }
 
+  /* ================= Notatka głosowa =================
+     Przycisk po prawej stronie pola (jak w komunikatorach): puste pole → mikrofon, wpisany tekst → „＋”.
+     Dotknięcie mikrofonu zaczyna nagrywanie, ✓ kończy i wysyła dźwięk do Gemini (transkrypcja + redakcja w jednym zapytaniu).
+     Gdy wybrana jest notatka („Dodajesz pod: …”), wynik trafia do niej jako podwęzły; bez wybranej notatki powstaje nowa.
+     Zawsze najpierw podgląd do poprawy. Notatki z tagiem #poufne nie są nagrywane (dźwięk idzie do Google). */
+  const VOICE_MAX_MS = 5 * 60 * 1000;   // limit nagrania: WAV 16 kHz mono ≈ 1,9 MB/min, zapytanie do Gemini ma limit ok. 20 MB
+  const voice = { phase: 'idle', rec: null, stream: null, chunks: [], t0: 0, tick: 0, ctrl: null, cancelled: false };
+
+  const VOICE_BTN = {
+    plus: ['Dodaj (Enter)', 'Dodaj notatkę', 'plus'],
+    mic: ['Nagraj notatkę głosową', 'Nagraj notatkę głosową', 'mic'],
+    send: ['Zakończ nagrywanie i opracuj', 'Zakończ nagrywanie i opracuj', 'check'],
+    busy: ['Opracowuję nagranie…', 'Opracowuję nagranie', 'mic'],
+  };
+  function syncAddBtn() {
+    const b = document.getElementById('cAdd'), inp = document.getElementById('cInput');
+    if (!b) return;
+    const mode = voice.phase === 'rec' ? 'send' : voice.phase === 'busy' ? 'busy' : (inp && inp.value.trim() ? 'plus' : 'mic');
+    if (b.dataset.mode === mode) return;
+    b.dataset.mode = mode;
+    const [title, label, ic] = VOICE_BTN[mode];
+    b.replaceChildren(icon(ic));
+    b.title = title; b.setAttribute('aria-label', label);
+    b.disabled = mode === 'busy';
+    b.classList.toggle('rec', mode === 'send');
+  }
+
+  function setVoicePhase(p) {
+    voice.phase = p;
+    const bar = document.getElementById('cRec'), inp = document.getElementById('cInput');
+    if (bar) bar.hidden = p === 'idle';
+    if (inp) inp.hidden = p !== 'idle';
+    const msg = document.getElementById('cRecMsg'), time = document.getElementById('cRecTime');
+    if (msg) msg.textContent = p === 'busy' ? 'Opracowuję…' : 'Nagrywam…';
+    if (time) time.hidden = p === 'busy';
+    bar && bar.classList.toggle('busy', p === 'busy');
+    syncAddBtn();
+  }
+
+  function voiceCleanup() {
+    clearInterval(voice.tick); voice.tick = 0;
+    if (voice.stream) { voice.stream.getTracks().forEach((t) => t.stop()); voice.stream = null; }
+  }
+
+  async function startVoice() {
+    if (voice.phase !== 'idle') return;
+    if (state.targetId && aiBlocked(state.targetId)) return;
+    if (aiCfg.provider !== 'gemini') { toast('Notatki głosowe działają z Gemini API (Ollama nie obsługuje dźwięku). Zmień dostawcę w Ustawienia → Zdjęcia i AI.', { duration: 6000 }); return; }
+    if (!aiCfg.gKey.trim()) { toast('Brak klucza API Gemini — wpisz go w Ustawienia → Zdjęcia i AI.', { duration: 6000 }); return; }
+    if (!navigator.mediaDevices || !window.MediaRecorder) { toast('Ta przeglądarka nie obsługuje nagrywania dźwięku.', { duration: 5000 }); return; }
+    let stream;
+    try { stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } }); }
+    catch (e) {
+      toast(e && e.name === 'NotAllowedError' ? 'Brak zgody na mikrofon — zezwól na niego w ustawieniach przeglądarki lub aplikacji.' : 'Nie udało się uruchomić mikrofonu.', { duration: 6000 });
+      return;
+    }
+    const mime = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4'].find((m) => MediaRecorder.isTypeSupported(m));
+    let rec;
+    try { rec = new MediaRecorder(stream, mime ? { mimeType: mime } : undefined); }
+    catch (e) { stream.getTracks().forEach((t) => t.stop()); toast('Nie udało się uruchomić nagrywania.', { duration: 5000 }); return; }
+    voice.stream = stream; voice.rec = rec; voice.chunks = []; voice.cancelled = false; voice.t0 = Date.now();
+    rec.ondataavailable = (e) => { if (e.data && e.data.size) voice.chunks.push(e.data); };
+    rec.onstop = () => {
+      voiceCleanup();
+      const blob = new Blob(voice.chunks, { type: rec.mimeType || mime || 'audio/mp4' });
+      voice.chunks = [];
+      if (voice.cancelled) { setVoicePhase('idle'); return; }
+      if (Date.now() - voice.t0 < 800 || blob.size < 1000) { setVoicePhase('idle'); toast('Nagranie jest za krótkie.'); return; }
+      processVoice(blob, state.targetId);
+    };
+    rec.start(1000);
+    const time = document.getElementById('cRecTime');
+    if (time) time.textContent = '0:00';
+    voice.tick = setInterval(() => {
+      const s = Math.floor((Date.now() - voice.t0) / 1000);
+      if (time) time.textContent = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+      if (Date.now() - voice.t0 >= VOICE_MAX_MS) stopVoice();
+    }, 250);
+    setVoicePhase('rec');
+  }
+
+  function stopVoice() {
+    if (voice.phase !== 'rec' || !voice.rec) return;
+    setVoicePhase('busy');
+    try { voice.rec.stop(); } catch (e) { voiceCleanup(); setVoicePhase('idle'); }
+  }
+
+  function cancelVoice() {
+    voice.cancelled = true;
+    if (voice.ctrl) { voice.ctrl.abort(); voice.ctrl = null; }
+    if (voice.rec && voice.rec.state !== 'inactive') { try { voice.rec.stop(); } catch (e) { /* już zatrzymane */ } }
+    voiceCleanup(); setVoicePhase('idle');
+  }
+
+  function voicePrompt(hasTarget) {
+    return [
+      'Załączone nagranie to krótka notatka głosowa po polsku. Zamień ją na zredagowaną notatkę w formacie Markdown.',
+      '',
+      'Zasady:',
+      '- Zwróć WYŁĄCZNIE Markdown: bez wstępu, komentarzy, podsumowań i bloków kodu.',
+      '- Usuń wtrącenia ("yyy", "no", "eee"), powtórzenia, przejęzyczenia i samopoprawki (zostaw wersję ostateczną). Popraw interpunkcję i gramatykę.',
+      '- Niczego nie dodawaj od siebie: zachowaj sens, liczby, daty, imiona i nazwy własne. Nie zgaduj niewyraźnych słów, wpisz [niewyraźne].',
+      '- Odwołania biblijne zapisuj po polsku w skrócie, np. "Jana trzy szesnaście" → J 3,16; "Księga Rodzaju 1 werset 1" → Rdz 1,1.',
+      '- Jedna myśl w jednej linii, krótko. Znaku # używaj tylko w nagłówku. Dozwolone jest tylko **pogrubienie** kluczowych pojęć. Bez tabel, linków i linii poziomych.',
+      hasTarget
+        ? '- Zwróć listę punktów: każda myśl w osobnej linii zaczynającej się od "- " (podpunkty wcinaj dwiema spacjami, maksymalnie 3 poziomy). Bez nagłówków. Jedna krótka myśl to jedna linia.'
+        : '- Jeśli w nagraniu jest jedna lub dwie myśli, zwróć jedną linię "- treść" (bez nagłówka). Przy dłuższej notatce pierwsza linia to "# Krótki tytuł", dalej punkty "- ..." (podpunkty wcinaj dwiema spacjami, maksymalnie 4 poziomy).',
+      '- Jeśli w nagraniu nie ma żadnej mowy, zwróć dokładnie jedną linię: "# Brak mowy".',
+    ].join('\n');
+  }
+
+  const blobToB64 = (blob) => new Promise((res, rej) => {
+    const r = new FileReader();
+    r.onload = () => res(String(r.result).slice(String(r.result).indexOf(',') + 1));
+    r.onerror = () => rej(new Error('Nie udało się odczytać nagrania.'));
+    r.readAsDataURL(blob);
+  });
+
+  // Nagranie → WAV 16 kHz mono (format zawsze akceptowany przez Gemini, niezależnie od przeglądarki); gdy dekodowanie zawiedzie, idzie oryginał.
+  async function audioForGemini(blob) {
+    try {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      const ac = new AC();
+      const dec = await ac.decodeAudioData(await blob.arrayBuffer());
+      if (ac.close) ac.close();
+      const rate = 16000, off = new OfflineAudioContext(1, Math.max(1, Math.ceil(dec.duration * rate)), rate);
+      const src = off.createBufferSource(); src.buffer = dec; src.connect(off.destination); src.start();
+      const pcm = (await off.startRendering()).getChannelData(0);
+      const buf = new ArrayBuffer(44 + pcm.length * 2), dv = new DataView(buf);
+      const str = (o, s) => { for (let i = 0; i < s.length; i++) dv.setUint8(o + i, s.charCodeAt(i)); };
+      str(0, 'RIFF'); dv.setUint32(4, 36 + pcm.length * 2, true); str(8, 'WAVEfmt ');
+      dv.setUint32(16, 16, true); dv.setUint16(20, 1, true); dv.setUint16(22, 1, true);
+      dv.setUint32(24, rate, true); dv.setUint32(28, rate * 2, true); dv.setUint16(32, 2, true); dv.setUint16(34, 16, true);
+      str(36, 'data'); dv.setUint32(40, pcm.length * 2, true);
+      for (let i = 0; i < pcm.length; i++) dv.setInt16(44 + i * 2, Math.max(-1, Math.min(1, pcm[i])) * 0x7fff, true);
+      return { mime: 'audio/wav', data: await blobToB64(new Blob([buf], { type: 'audio/wav' })) };
+    } catch (e) {
+      return { mime: (blob.type || 'audio/mp4').split(';')[0], data: await blobToB64(blob) };
+    }
+  }
+
+  async function processVoice(blob, targetId) {
+    setVoicePhase('busy');
+    const ctrl = voice.ctrl = new AbortController();
+    try {
+      const audio = await audioForGemini(blob);
+      if (audio.data.length > 19 * 1048576) throw new Error('Nagranie jest za duże — nagraj krócej.');
+      const raw = await askGemini({ audio, prompt: voicePrompt(!!targetId), temp: 0.2 }, ctrl.signal);
+      if (voice.cancelled || ctrl.signal.aborted) return;
+      const md = cleanAiMd(raw);
+      if (!md || /^#\s*Brak mowy\s*$/i.test(md)) { toast('Nie usłyszałem treści notatki — spróbuj jeszcze raz.', { duration: 5000 }); return; }
+      openVoiceDialog(md, targetId);
+    } catch (e) {
+      if (e && e.name === 'AbortError') return;
+      // nagranie zostaje w pamięci, więc po błędzie sieci / przeciążeniu można ponowić bez dyktowania od nowa
+      toast((e && e.message) || 'Nie udało się opracować nagrania.', { action: 'Ponów', onAction: () => { voice.cancelled = false; processVoice(blob, targetId); }, duration: 9000 });
+    } finally {
+      if (voice.ctrl === ctrl) voice.ctrl = null;
+      if (voice.phase === 'busy') setVoicePhase('idle');
+    }
+  }
+
+  function openVoiceDialog(md, targetId) {
+    let dlg = document.getElementById('voiceDlg');
+    if (!dlg) {
+      dlg = h('dialog', { id: 'voiceDlg', class: 'sheet', 'aria-label': 'Notatka głosowa' });
+      dlg.addEventListener('click', (e) => { if (e.target === dlg) dlg.close(); });
+      document.body.append(dlg);
+    }
+    const tgt = targetId ? locate(targetId) : null;
+    const ta = h('textarea', { rows: '8', spellcheck: 'true', autocomplete: 'off' });
+    ta.value = md;
+    const info = h('p', { class: 'hint' });
+    const go = h('button', { class: 'btn primary', type: 'button' }, icon('check'), 'Dodaj');
+    const refresh = () => { const n = countNodes(parseMarkdown(ta.value)); info.textContent = n ? `Wpisów do dodania: ${n}` : 'Nie rozpoznano żadnych wpisów (listy „- ” i nagłówki #).'; go.disabled = !n; };
+    ta.addEventListener('input', refresh);
+    go.addEventListener('click', () => {
+      const parsed = parseMarkdown(ta.value), n = countNodes(parsed);
+      if (!n) return;
+      dlg.close();
+      const dest = targetId ? locate(targetId) : null;     // cel mógł zniknąć w międzyczasie → wtedy nowa notatka główna
+      if (!dest && isArch()) setView('main');
+      destructive(`Dodano ${n} ${n === 1 ? 'wpis' : 'wpisów'} głosem`, () => {
+        if (dest) { dest.node.collapsed = false; dest.node.children.push(...parsed); }
+        else { state.roots = [...state.roots, ...parsed]; state.targetId = null; }
+      });
+      setTimeout(() => flash(parsed[0].id), 50);
+    });
+    dlg.replaceChildren(h('div', { class: 'sheet-inner' },
+      h('div', { class: 'sheet-head' },
+        h('h2', {}, 'Notatka głosowa'),
+        h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Zamknij', onclick: () => dlg.close() }, icon('x'))),
+      h('p', { class: 'hint', style: 'margin-top:0' }, tgt ? ['Zostanie dodana pod: ', h('b', {}, plain(tgt.node.text)), '. Sprawdź i popraw tekst.'] : 'Zostanie dodana jako nowa notatka. Sprawdź i popraw tekst.'),
+      ta, info,
+      h('div', { class: 'btn-row', style: 'margin-top:.5rem' },
+        h('button', { class: 'btn', type: 'button', onclick: () => dlg.close() }, 'Anuluj'),
+        go)));
+    refresh();
+    dlg.showModal();
+  }
+
+  function initVoice() {
+    const bar = h('div', { id: 'cRec', class: 'recbar', hidden: true, 'aria-live': 'polite' },
+      h('span', { class: 'recdot', 'aria-hidden': 'true' }),
+      h('span', { id: 'cRecTime', class: 'rectime' }, '0:00'),
+      h('span', { id: 'cRecMsg', class: 'recmsg' }, 'Nagrywam…'),
+      h('button', { class: 'mini', type: 'button', title: 'Anuluj nagranie', 'aria-label': 'Anuluj nagranie', onclick: cancelVoice }, icon('x', '1.1em')));
+    $('#cInput').after(bar);
+    $('#cAdd').addEventListener('click', () => {
+      if (voice.phase === 'rec') stopVoice();
+      else if (voice.phase === 'idle') { if ($('#cInput').value.trim()) submitComposer(); else startVoice(); }
+    });
+    syncAddBtn();
+  }
+
   /* ================= Notatka ze zdjęcia =================
      Menu → „Notatka ze zdjęcia”: zdjęcie (aparat lub galeria) jest zmniejszane i wysyłane do wybranego dostawcy AI,
      który zwraca notatkę w .md zgodnym z markmap (# tytuł, ## części, lista z wcięciami; długie treści skraca).
@@ -3671,7 +3887,9 @@ ${nodes.map(note).join('\n')}
     const primary = (aiCfg.gModel.trim() || AI_DEFAULT.gModel).replace(/^models\//, '');
     const models = aiCfg.fallback === false ? [primary] : [primary, ...GEMINI_FALLBACKS.filter((m) => m !== primary)];
     const body = JSON.stringify({
-      contents: [{ parts: input.b64
+      contents: [{ parts: input.audio
+        ? [{ text: input.prompt }, { inline_data: { mime_type: input.audio.mime, data: input.audio.data } }]
+        : input.b64
         ? [{ text: PHOTO_PROMPT }, { inline_data: { mime_type: 'image/jpeg', data: input.b64 } }]
         : input.pdf
           ? [{ text: input.prompt }, { inline_data: { mime_type: 'application/pdf', data: input.pdf } }]
@@ -3755,7 +3973,7 @@ ${nodes.map(note).join('\n')}
       h('h3', {}, 'Notatka ze zdjęcia'),
       segmented('aiprov2', [['gemini', 'Gemini API'], ['ollama', 'Ollama (lokalnie)']], aiCfg.provider, (v) => { aiCfg.provider = v; aiSave(); show(); }),
       gBox, oBox,
-      h('p', { class: 'hint' }, 'Użycie: Menu (⋯) → Notatka ze zdjęcia albo Notatka z tekstu (AI). Teksty w innych językach są tłumaczone na polski.'));
+      h('p', { class: 'hint' }, 'Użycie: Menu (⋯) → Notatka ze zdjęcia albo Notatka z tekstu (AI). Teksty w innych językach są tłumaczone na polski. Notatka głosowa: mikrofon przy polu wpisywania (tylko Gemini; dźwięk idzie do Google).'));
   }
 
   let photoCtrl = null;

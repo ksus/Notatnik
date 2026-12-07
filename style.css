@@ -966,3 +966,20 @@ mark { background: rgba(255, 208, 0, .5); color: inherit; border-radius: .2em; p
   transition: opacity .18s, transform .18s, visibility .18s;
 }
 #toTop.show { opacity: 1; transform: none; visibility: visible; pointer-events: auto; }
+
+/* ===== Notatka głosowa: pasek nagrywania i przycisk mikrofonu ===== */
+#cInput[hidden] { display: none; }
+.recbar {
+  flex: 1; min-width: 0; height: 2.7rem; display: flex; align-items: center; gap: .55rem;
+  padding: 0 .35rem 0 .9rem; border: 1px solid var(--line); border-radius: 1.35rem; background: var(--bg);
+}
+.recbar[hidden] { display: none; }
+.recdot { flex: none; width: .7rem; height: .7rem; border-radius: 50%; background: #e5484d; animation: recpulse 1.1s ease-in-out infinite; }
+.recbar.busy .recdot { background: var(--accent); }
+.rectime { flex: none; font-family: var(--mono); font-variant-numeric: tabular-nums; }
+.rectime[hidden] { display: none; }
+.recmsg { flex: 1; min-width: 0; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#cAdd.rec { background: #e5484d; color: #fff; }
+#cAdd:disabled { opacity: .55; }
+@keyframes recpulse { 50% { opacity: .25; } }
+@media (prefers-reduced-motion: reduce) { .recdot { animation: none; } }

@@ -12,6 +12,7 @@ eksportuje mapę myśli do SVG, PNG i HTML oraz sformatowany widok notatek do HT
 ## Obsługa
 
 - Dolny pasek dodaje wpisy. Pole rośnie razem z tekstem (do 4 wierszy, potem się przewija); **Enter** dodaje wpis. Gdy wybrana jest notatka, nad polem pojawia się wiersz „↳ tytuł” z poziomem (`-`, `--`, `---`…) i przyciskami zmiany poziomu. Po dodaniu nowego tematu (notatki głównej) kolejne wpisy domyślnie trafiają pod niego — wyłączysz to w Ustawieniach → *Dodawanie i udostępnianie*.
+- **Notatka głosowa:** gdy pole jest puste, przycisk po jego prawej stronie to mikrofon (jak w komunikatorach); po wpisaniu tekstu wraca „＋”. Dotknij mikrofonu, mów (do 5 min), potem ✓ — dźwięk idzie do Gemini, który go zapisuje i redaguje (bez „yyy”, z poprawioną interpunkcją i odwołaniami biblijnymi). Jeśli wybrana jest notatka („Dodajesz pod: …”), wynik trafia do niej jako podwęzły, w przeciwnym razie powstaje nowa notatka. Zawsze najpierw podgląd do poprawy. Wymaga klucza Gemini (Ustawienia → Zdjęcia i AI); dźwięk wysyłany jest do Google, więc przy notatkach z tagiem `#poufne` nagrywanie jest wyłączone. Po błędzie sieci nagranie można ponowić z komunikatu, bez dyktowania od nowa.
 - Przyciski `⇤` / `⇥` nad polem zmieniają poziom nowego wpisu (na komputerze: **Tab** / **Shift+Tab**),
   dzięki czemu mapę myśli wpisuje się bez odrywania się od klawiatury. Okrągły przycisk **＋** przy polu dodaje wpis.
 - Przycisk **＋** przy notatce dodaje do niej podwęzeł (bez wchodzenia w nią).
