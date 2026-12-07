@@ -1358,14 +1358,14 @@
               onkeydown: (e) => e.stopPropagation(),
               onclick: (e) => { e.stopPropagation(); toggleTask(n.id); },
             }) : null,
-            renderInline(task ? task.rest : n.text));
+            renderInline(task ? task.rest : n.text),
+            n.voice ? h('span', { class: 'voice-mark', role: 'img', 'aria-label': 'Dodane głosem', title: 'Dodane głosem' }, icon('mic', '.9em')) : null);   // ikona mikrofonu na końcu tekstu
         })(),
         h('span', { class: 'meta' },
           depth === 0 ? n.tags.map(tagChip) : null,
           depth === 0 ? studyChip(n) : null,
           depth === 0 && n.fav ? h('span', { class: 'fav-mark', role: 'img', 'aria-label': 'Ulubione', title: 'Ulubione' }, icon('star', '1.1em', true)) : null,   // ★ w wierszu tagów, po tagach
           // licznik ukrytych podwęzłów jest tylko informacją (nie przycisk) — dotknięcie go nie blokuje przeciągania; rozwija strzałka po lewej
-          n.voice ? h('span', { class: 'voice-mark', role: 'img', 'aria-label': 'Dodane głosem', title: 'Dodane głosem' }, icon('mic', '.95em')) : null,
           !open && hasKids ? h('span', { class: 'count', title: 'Ukryte podwęzły', 'aria-label': countNodes(n.children) + ' ukrytych podwęzłów' }, '+' + countNodes(n.children)) : null,
           depth === 0 ? h('time', { datetime: n.created }, fmtDate(n.created)) : null)),
       // › wchodzi w notatkę z podgałęziami; w wynikach wyszukiwania także przy wpisie bez podgałęzi (otwiera wątek jego rodzica)
@@ -2950,9 +2950,29 @@ ${nodes.map(note).join('\n')}
   let mapView = null;
   const MV_LEVELS = [[1, '1'], [2, '2'], [3, '3'], [-1, 'Wszystko']];
 
+  // „Wstecz” w telefonie ma zamykać pełnoekranowy podgląd (zamiast wychodzić z aplikacji): na czas otwarcia dokładamy wpis historii.
+  // onBack wywołujemy przy „wstecz”; zwrócona funkcja zdejmuje wpis, gdy podgląd zamknięto inaczej (✕, Esc) — jej popstate jest połykany.
+  function backGuard(onBack) {
+    let pushed = false;
+    try { history.pushState({ ...(history.state || { n: 0 }), ov: 1 }, ''); pushed = true; } catch (e) { /* bez historii też działa */ }
+    const onPop = (e) => { if (!pushed) return; pushed = false; e.stopImmediatePropagation(); window.removeEventListener('popstate', onPop, true); onBack(); };
+    window.addEventListener('popstate', onPop, true);
+    return () => {
+      window.removeEventListener('popstate', onPop, true);
+      if (!pushed) return;
+      pushed = false;
+      const done = () => { window.removeEventListener('popstate', swallow, true); clearTimeout(t); };
+      const swallow = (e) => { e.stopImmediatePropagation(); done(); };
+      const t = setTimeout(done, 700);
+      window.addEventListener('popstate', swallow, true);
+      try { history.back(); } catch (e) { done(); }
+    };
+  }
+
   function closeMapView() {
     if (!mapView) return;
-    const { el, mm, onKey } = mapView;
+    const { el, mm, onKey, release } = mapView;
+    if (release) release();
     window.removeEventListener('keydown', onKey, true);
     try { mm && mm.destroy(); } catch (e) { /* ignoruj */ }
     el.remove();
@@ -2982,7 +3002,7 @@ ${nodes.map(note).join('\n')}
     const onKey = (e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeMapView(); } };
     window.addEventListener('keydown', onKey, true);
     document.body.append(el);
-    mapView = { el, mm: null, onKey };
+    mapView = { el, mm: null, onKey, release: backGuard(closeMapView) };
 
     async function setLevel(lv) {
       level = lv;
@@ -3006,6 +3026,7 @@ ${nodes.map(note).join('\n')}
   let docView = null;
   function closeDocView() {
     if (!docView) return;
+    if (docView.release) docView.release();
     window.removeEventListener('keydown', docView.onKey, true);
     docView.el.remove();
     docView = null;
@@ -3033,7 +3054,7 @@ ${nodes.map(note).join('\n')}
     const onKey = (e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeDocView(); } };
     window.addEventListener('keydown', onKey, true);
     document.body.append(el);
-    docView = { el, onKey };
+    docView = { el, onKey, release: backGuard(closeDocView) };
   }
 
   /* ================= Edytor Markdown (przycisk „Edytuj” na pasku w widoku notatki) =================
