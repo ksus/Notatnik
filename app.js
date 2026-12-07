@@ -238,6 +238,7 @@
         tags: Array.isArray(n.tags) ? uniq(n.tags.map(cleanTag).filter(Boolean)) : [],
         collapsed: !!n.collapsed,
         fav: !!n.fav,
+        ...(n.voice ? { voice: true } : {}),   // wpis dodany głosem (ikona mikrofonu)
         archived: depth === 0 && !!n.archived,   // archiwum dotyczy tylko notatek głównych
         children: sanitizeNodes(n.children, depth + 1),
       });
@@ -1339,6 +1340,7 @@
           depth === 0 ? studyChip(n) : null,
           depth === 0 && n.fav ? h('span', { class: 'fav-mark', role: 'img', 'aria-label': 'Ulubione', title: 'Ulubione' }, icon('star', '1.1em', true)) : null,   // ★ w wierszu tagów, po tagach
           // licznik ukrytych podwęzłów jest tylko informacją (nie przycisk) — dotknięcie go nie blokuje przeciągania; rozwija strzałka po lewej
+          n.voice ? h('span', { class: 'voice-mark', role: 'img', 'aria-label': 'Dodane głosem', title: 'Dodane głosem' }, icon('mic', '.95em')) : null,
           !open && hasKids ? h('span', { class: 'count', title: 'Ukryte podwęzły', 'aria-label': countNodes(n.children) + ' ukrytych podwęzłów' }, '+' + countNodes(n.children)) : null,
           depth === 0 ? h('time', { datetime: n.created }, fmtDate(n.created)) : null)),
       // › wchodzi w notatkę z podgałęziami; w wynikach wyszukiwania także przy wpisie bez podgałęzi (otwiera wątek jego rodzica)
@@ -3673,20 +3675,36 @@ ${nodes.map(note).join('\n')}
     voiceCleanup(); setVoicePhase('idle');
   }
 
-  function voicePrompt(hasTarget) {
-    return [
+  function voicePrompt(targetId, cands) {
+    const fmtTarget = 'lista punktów: każda myśl w osobnej linii zaczynającej się od "- " (podpunkty wcinaj dwiema spacjami, maksymalnie 3 poziomy), bez nagłówków; jedna krótka myśl to jedna linia';
+    const fmtNew = 'jeśli w nagraniu jest jedna lub dwie myśli, jedna linia "- treść" (bez nagłówka); przy dłuższej notatce pierwsza linia "# Krótki tytuł", dalej punkty "- ..." (podpunkty wcinaj dwiema spacjami, maksymalnie 4 poziomy)';
+    const rules = [
       'Załączone nagranie to krótka notatka głosowa po polsku. Zamień ją na zredagowaną notatkę w formacie Markdown.',
       '',
-      'Zasady:',
-      '- Zwróć WYŁĄCZNIE Markdown: bez wstępu, komentarzy, podsumowań i bloków kodu.',
+      'Zasady redakcji:',
       '- Usuń wtrącenia ("yyy", "no", "eee"), powtórzenia, przejęzyczenia i samopoprawki (zostaw wersję ostateczną). Popraw interpunkcję i gramatykę.',
       '- Niczego nie dodawaj od siebie: zachowaj sens, liczby, daty, imiona i nazwy własne. Nie zgaduj niewyraźnych słów, wpisz [niewyraźne].',
       '- Odwołania biblijne zapisuj po polsku w skrócie, np. "Jana trzy szesnaście" → J 3,16; "Księga Rodzaju 1 werset 1" → Rdz 1,1.',
       '- Jedna myśl w jednej linii, krótko. Znaku # używaj tylko w nagłówku. Dozwolone jest tylko **pogrubienie** kluczowych pojęć. Bez tabel, linków i linii poziomych.',
-      hasTarget
-        ? '- Zwróć listę punktów: każda myśl w osobnej linii zaczynającej się od "- " (podpunkty wcinaj dwiema spacjami, maksymalnie 3 poziomy). Bez nagłówków. Jedna krótka myśl to jedna linia.'
-        : '- Jeśli w nagraniu jest jedna lub dwie myśli, zwróć jedną linię "- treść" (bez nagłówka). Przy dłuższej notatce pierwsza linia to "# Krótki tytuł", dalej punkty "- ..." (podpunkty wcinaj dwiema spacjami, maksymalnie 4 poziomy).',
-      '- Jeśli w nagraniu nie ma żadnej mowy, zwróć dokładnie jedną linię: "# Brak mowy".',
+    ];
+    if (!cands.length) {
+      return [...rules, `- Format: ${targetId ? fmtTarget : fmtNew}.`,
+        '- Jeśli w nagraniu nie ma żadnej mowy, zwróć dokładnie jedną linię: "# Brak mowy".',
+        '', 'Zwróć WYŁĄCZNIE Markdown: bez wstępu, komentarzy i bloków kodu.'].join('\n');
+    }
+    return [...rules,
+      '',
+      'Wskazanie miejsca:',
+      '- Jeśli na początku nagrania mówiący wskazuje, gdzie dodać notatkę (np. "dodaj do kazania niedzielnego", "w notatce o rowerze", "do …"), wybierz numer najlepiej pasującej notatki z listy poniżej i NIE włączaj tej frazy do tekstu.',
+      '- Jeśli miejsca nie wskazano albo żadna pozycja wyraźnie nie pasuje, "cel" to null. Nie zgaduj miejsca z samej treści notatki.',
+      '',
+      `Format tekstu: gdy cel jest wskazany — ${fmtTarget}. Gdy cel to null — ${fmtNew}.`,
+      'Jeśli w nagraniu nie ma żadnej mowy, "tekst" to "# Brak mowy".',
+      '',
+      'Zwróć WYŁĄCZNIE JSON: {"cel": numer albo null, "tekst": "zredagowany Markdown"}.',
+      '',
+      'Lista notatek (numer: tytuł):',
+      ...cands.map((n, i) => `${i + 1}: ${clip(plain(n.text), 80)}`),
     ].join('\n');
   }
 
@@ -3723,14 +3741,25 @@ ${nodes.map(note).join('\n')}
   async function processVoice(blob, targetId) {
     setVoicePhase('busy');
     const ctrl = voice.ctrl = new AbortController();
+    // bez wybranej notatki model dostaje same tytuły notatek głównych (bez #poufne, bez treści), żeby mógł rozpoznać wskazanie celu z nagrania
+    const cands = targetId ? [] : voiceCandidates();
     try {
       const audio = await audioForGemini(blob);
       if (audio.data.length > 19 * 1048576) throw new Error('Nagranie jest za duże — nagraj krócej.');
-      const raw = await askGemini({ audio, prompt: voicePrompt(!!targetId), temp: 0.2 }, ctrl.signal);
+      const raw = await askGemini({ audio, prompt: voicePrompt(targetId, cands), temp: 0.2, json: cands.length > 0 }, ctrl.signal);
       if (voice.cancelled || ctrl.signal.aborted) return;
-      const md = cleanAiMd(raw);
+      let md = '', dest = targetId || '';
+      if (cands.length) {
+        let o = null;
+        try { o = JSON.parse(cleanAiMd(raw)); } catch (e) { /* model nie zwrócił JSON-a — traktujemy odpowiedź jak sam tekst */ }
+        if (o && typeof o === 'object') {
+          md = cleanAiMd(o.tekst);
+          const c = cands[Number(o.cel) - 1];
+          if (c) dest = c.id;
+        } else md = cleanAiMd(raw);
+      } else md = cleanAiMd(raw);
       if (!md || /^#\s*Brak mowy\s*$/i.test(md)) { toast('Nie usłyszałem treści notatki — spróbuj jeszcze raz.', { duration: 5000 }); return; }
-      openVoiceDialog(md, targetId);
+      openVoiceDialog(md, dest, targetId);
     } catch (e) {
       if (e && e.name === 'AbortError') return;
       // nagranie zostaje w pamięci, więc po błędzie sieci / przeciążeniu można ponowić bez dyktowania od nowa
@@ -3741,25 +3770,36 @@ ${nodes.map(note).join('\n')}
     }
   }
 
-  function openVoiceDialog(md, targetId) {
+  const voiceCandidates = () => activeRoots().filter((n) => !n.tags.includes(CONF_TAG)).slice(0, 150);
+
+  // destId: proponowany cel (wybrana notatka albo wskazana głosem; '' = nowa notatka główna); pickedId: notatka wybrana w pasku przed nagraniem
+  function openVoiceDialog(md, destId, pickedId) {
     let dlg = document.getElementById('voiceDlg');
     if (!dlg) {
       dlg = h('dialog', { id: 'voiceDlg', class: 'sheet', 'aria-label': 'Notatka głosowa' });
       dlg.addEventListener('click', (e) => { if (e.target === dlg) dlg.close(); });
       document.body.append(dlg);
     }
-    const tgt = targetId ? locate(targetId) : null;
-    const ta = h('textarea', { rows: '8', spellcheck: 'true', autocomplete: 'off' });
+    const ta = h('textarea', { id: 'voiceText', rows: '8', spellcheck: 'true', autocomplete: 'off' });
     ta.value = md;
     const info = h('p', { class: 'hint' });
     const go = h('button', { class: 'btn primary', type: 'button' }, icon('check'), 'Dodaj');
+    // lista celów: nowa notatka główna, notatka wybrana w pasku (może być głębiej) i notatki główne bez #poufne
+    const picked = pickedId && locate(pickedId) && !isConfidential(pickedId) ? locate(pickedId).node : null;
+    const roots = voiceCandidates().filter((n) => !picked || n.id !== picked.id);
+    const sel = h('select', { class: 'voice-dest', 'aria-label': 'Gdzie dodać notatkę' },
+      h('option', { value: '' }, 'Nowa notatka główna'),
+      picked ? h('option', { value: picked.id }, 'Pod: ' + clip(plain(picked.text), 60)) : null,
+      roots.map((n) => h('option', { value: n.id }, 'Pod: ' + clip(plain(n.text), 60))));
+    sel.value = [...sel.options].some((o) => o.value === destId) ? destId : '';
     const refresh = () => { const n = countNodes(parseMarkdown(ta.value)); info.textContent = n ? `Wpisów do dodania: ${n}` : 'Nie rozpoznano żadnych wpisów (listy „- ” i nagłówki #).'; go.disabled = !n; };
     ta.addEventListener('input', refresh);
     go.addEventListener('click', () => {
       const parsed = parseMarkdown(ta.value), n = countNodes(parsed);
       if (!n) return;
       dlg.close();
-      const dest = targetId ? locate(targetId) : null;     // cel mógł zniknąć w międzyczasie → wtedy nowa notatka główna
+      parsed.forEach((x) => { x.voice = true; });          // ikona mikrofonu przy wpisach dodanych głosem (tylko poziom najwyższy)
+      const dest = sel.value ? locate(sel.value) : null;   // cel mógł zniknąć w międzyczasie → wtedy nowa notatka główna
       if (!dest && isArch()) setView('main');
       destructive(`Dodano ${n} ${n === 1 ? 'wpis' : 'wpisów'} głosem`, () => {
         if (dest) { dest.node.collapsed = false; dest.node.children.push(...parsed); }
@@ -3771,7 +3811,8 @@ ${nodes.map(note).join('\n')}
       h('div', { class: 'sheet-head' },
         h('h2', {}, 'Notatka głosowa'),
         h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Zamknij', onclick: () => dlg.close() }, icon('x'))),
-      h('p', { class: 'hint', style: 'margin-top:0' }, tgt ? ['Zostanie dodana pod: ', h('b', {}, plain(tgt.node.text)), '. Sprawdź i popraw tekst.'] : 'Zostanie dodana jako nowa notatka. Sprawdź i popraw tekst.'),
+      h('label', { class: 'voice-lbl' }, 'Dodaj do:'), sel,
+      h('p', { class: 'hint' }, 'Sprawdź i popraw tekst przed dodaniem.'),
       ta, info,
       h('div', { class: 'btn-row', style: 'margin-top:.5rem' },
         h('button', { class: 'btn', type: 'button', onclick: () => dlg.close() }, 'Anuluj'),
@@ -3973,7 +4014,7 @@ ${nodes.map(note).join('\n')}
       h('h3', {}, 'Notatka ze zdjęcia'),
       segmented('aiprov2', [['gemini', 'Gemini API'], ['ollama', 'Ollama (lokalnie)']], aiCfg.provider, (v) => { aiCfg.provider = v; aiSave(); show(); }),
       gBox, oBox,
-      h('p', { class: 'hint' }, 'Użycie: Menu (⋯) → Notatka ze zdjęcia albo Notatka z tekstu (AI). Teksty w innych językach są tłumaczone na polski. Notatka głosowa: mikrofon przy polu wpisywania (tylko Gemini; dźwięk idzie do Google).'));
+      h('p', { class: 'hint' }, 'Użycie: Menu (⋯) → Notatka ze zdjęcia albo Notatka z tekstu (AI). Teksty w innych językach są tłumaczone na polski. Notatka głosowa: mikrofon przy polu wpisywania (tylko Gemini; do Google idzie dźwięk oraz tytuły notatek głównych bez #poufne).'));
   }
 
   let photoCtrl = null;
