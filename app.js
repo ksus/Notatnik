@@ -24,6 +24,7 @@
   const FS_MAX = 26;
 
   const state = {
+    trash: [],                 // usunięte notatki: { id, at, parentId, parentTitle, node }
     roots: [],                 // drzewo: { id, text, created, tags[], collapsed, children[] }
     settings: { ...DEFAULT_SETTINGS },
     targetId: null,            // pod którym węzłem dodajemy (null = najwyższy poziom)
@@ -246,11 +247,26 @@
     return out;
   }
 
+  /* ----- Usunięte (kosz): notatki usunięte przez użytkownika leżą tu TRASH_DAYS dni; zapisują się razem z notatkami ----- */
+  const TRASH_DAYS = 30, TRASH_MAX = 200;
+  function sanitizeTrash(list) {
+    if (!Array.isArray(list)) return [];
+    const limit = Date.now() - TRASH_DAYS * 86400000, out = [];
+    for (const e of list) {
+      if (!e || typeof e !== 'object') continue;
+      const node = sanitizeNodes([e.node])[0], at = validIso(e.at);
+      if (!node || Date.parse(at) < limit) continue;
+      out.push({ id: typeof e.id === 'string' && e.id ? e.id : uid(), at, parentId: typeof e.parentId === 'string' ? e.parentId : '', parentTitle: String(e.parentTitle || '').slice(0, 200), node });
+    }
+    return out.slice(0, TRASH_MAX);
+  }
+
   function loadAll() {
     try {
       const raw = localStorage.getItem(KEY_NOTES);
-      if (raw) { const d = JSON.parse(raw); state.roots = sanitizeNodes(Array.isArray(d) ? d : d.roots); }
+      if (raw) { const d = JSON.parse(raw); state.roots = sanitizeNodes(Array.isArray(d) ? d : d.roots); state.trash = sanitizeTrash(Array.isArray(d) ? [] : d.trash); }
     } catch (e) { console.warn('Nie udało się wczytać notatek', e); }
+    migrateInbox();
     try { myRev = localStorage.getItem(KEY_REV) || ''; } catch (e) { myRev = ''; }
     try {
       const raw = localStorage.getItem(KEY_SETTINGS);
@@ -284,7 +300,7 @@
       // zanim ją nadpiszemy.
       if ((localStorage.getItem(KEY_REV) || '') !== myRev) rescueForeign();
       const rev = newRev();
-      localStorage.setItem(KEY_NOTES, JSON.stringify({ v: 1, rev, roots: state.roots }));
+      localStorage.setItem(KEY_NOTES, JSON.stringify({ v: 1, rev, roots: state.roots, trash: state.trash }));
       try { localStorage.setItem(KEY_REV, rev); } catch (e) { /* rev jest też w samych danych */ }
       myRev = localStorage.getItem(KEY_REV) || '';
       ok = true;
@@ -321,6 +337,7 @@
     try { d = JSON.parse(localStorage.getItem(KEY_NOTES) || 'null'); } catch (e) { return; }
     if (!d) return;
     state.roots = sanitizeNodes(Array.isArray(d) ? d : d.roots);
+    state.trash = sanitizeTrash(Array.isArray(d) ? [] : d.trash);
     myRev = rev;
     if (state.targetId && !locate(state.targetId)) state.targetId = null;
     if (state.focusId && !locate(state.focusId)) state.focusId = null;
@@ -896,6 +913,13 @@
     }
     l.list.splice(l.index, 1);
   }
+  // Usunięcie przez użytkownika: notatka (z podwęzłami) trafia do „Usuniętych”, a nie znika bezpowrotnie
+  function trashNode(id) {
+    const l = locate(id); if (!l) return;
+    state.trash.unshift({ id: uid(), at: new Date().toISOString(), parentId: l.parent ? l.parent.id : '', parentTitle: l.parent ? plain(l.parent.text) : '', node: l.node });
+    if (state.trash.length > TRASH_MAX) state.trash.length = TRASH_MAX;
+    removeNode(id);
+  }
   function setCollapsedAll(list, value) {
     for (const n of list) { if (n.children.length) n.collapsed = value; setCollapsedAll(n.children, value); }
   }
@@ -923,12 +947,12 @@
   // Operacja z możliwością cofnięcia (toast „Cofnij”)
   function destructive(message, fn, { backup = false } = {}) {
     if (backup) bkSnapshot('przed operacją', { force: true });
-    const before = JSON.stringify(state.roots), gBefore = JSON.stringify(state.settings.groups);
+    const before = JSON.stringify(state.roots), gBefore = JSON.stringify(state.settings.groups), tBefore = JSON.stringify(state.trash);
     fn(); saveNotes(); render();
     toast(message, {
       action: 'Cofnij', duration: 7000,
       onAction: () => {
-        state.roots = JSON.parse(before); state.settings.groups = sanitizeGroups(JSON.parse(gBefore)); saveNotes(); saveSettings(); render();
+        state.roots = JSON.parse(before); state.trash = JSON.parse(tBefore); state.settings.groups = sanitizeGroups(JSON.parse(gBefore)); saveNotes(); saveSettings(); render();
         const td = document.getElementById('tagsDlg'); if (td && td.open) renderTagsDialog();
       },
     });
@@ -1464,7 +1488,7 @@
         row.style.transform = `translateX(${d > 0 ? W : -W}px)`;     // wysuń poza ekran, potem wykonaj akcję
         setTimeout(() => {
           if (d > 0) archiveNode(id, !inArchive);
-          else destructive('Notatka usunięta', () => { removeNode(id); state.targetId = null; });
+          else destructive('Notatka przeniesiona do Usuniętych', () => { trashNode(id); state.targetId = null; });
         }, 170);
       } else {
         row.style.transform = '';                                      // za krótko — wróć na miejsce
@@ -2187,14 +2211,14 @@
     if (kids > 0) {
       const ans = await ask({
         title: 'Usunąć notatkę?',
-        message: `Razem z nią zniknie ${kids} ${kids === 1 ? 'podwęzeł' : 'podwęzłów'}. Możesz to jeszcze cofnąć tuż po usunięciu.`,
+        message: `Razem z nią zniknie ${kids} ${kids === 1 ? 'podwęzeł' : 'podwęzłów'}. Trafi do „Usuniętych” w menu (⋯) i będzie tam przez 30 dni.`,
         actions: [{ value: 'del', label: 'Usuń', kind: 'danger' }, { value: '', label: 'Anuluj' }],
       });
       if (ans !== 'del') return;
     }
     sheetCtx = null;
     $('#sheet').close();
-    destructive('Notatka usunięta', () => removeNode(id));
+    destructive('Notatka przeniesiona do Usuniętych', () => trashNode(id));
   }
 
   /* ================= Przenieś / kopiuj do… =================
@@ -3675,10 +3699,10 @@ ${nodes.map(note).join('\n')}
     voiceCleanup(); setVoicePhase('idle');
   }
 
-  function voicePrompt(targetId, cands) {
+  function voicePrompt(targetId, cands, tags) {
     const fmtTarget = 'lista punktów: każda myśl w osobnej linii zaczynającej się od "- " (podpunkty wcinaj dwiema spacjami, maksymalnie 3 poziomy), bez nagłówków; jedna krótka myśl to jedna linia';
     const fmtNew = 'jeśli w nagraniu jest jedna lub dwie myśli, jedna linia "- treść" (bez nagłówka); przy dłuższej notatce pierwsza linia "# Krótki tytuł", dalej punkty "- ..." (podpunkty wcinaj dwiema spacjami, maksymalnie 4 poziomy)';
-    const rules = [
+    const lines = [
       'Załączone nagranie to krótka notatka głosowa po polsku. Zamień ją na zredagowaną notatkę w formacie Markdown.',
       '',
       'Zasady redakcji:',
@@ -3686,26 +3710,24 @@ ${nodes.map(note).join('\n')}
       '- Niczego nie dodawaj od siebie: zachowaj sens, liczby, daty, imiona i nazwy własne. Nie zgaduj niewyraźnych słów, wpisz [niewyraźne].',
       '- Odwołania biblijne zapisuj po polsku w skrócie, np. "Jana trzy szesnaście" → J 3,16; "Księga Rodzaju 1 werset 1" → Rdz 1,1.',
       '- Jedna myśl w jednej linii, krótko. Znaku # używaj tylko w nagłówku. Dozwolone jest tylko **pogrubienie** kluczowych pojęć. Bez tabel, linków i linii poziomych.',
+      '',
+      'Komendy głosowe (to polecenia, nie treść notatki — wykonaj je i usuń z tekstu):',
+      '- "zadanie", "do zrobienia", "todo": wpis jest zadaniem — zapisz go jako "- [ ] treść" (każde zadanie w osobnej linii). Tylko to, co wyraźnie powiedziano jako zadanie.',
+      '- "tag X", "otaguj X", "hasztag X": dopisz X do "tagi" (jedno słowo, małe litery, bez # i spacji).' + (tags.length ? ` Jeśli pasuje do istniejącego tagu z listy (${tags.join(', ')}), użyj go dokładnie w takiej postaci.` : ''),
+      '- "ulubione", "oznacz gwiazdką": "ulubione" ma być true.',
+      '- Nie wymyślaj tagów ani ulubionych, jeśli nie padła komenda.',
     ];
-    if (!cands.length) {
-      return [...rules, `- Format: ${targetId ? fmtTarget : fmtNew}.`,
-        '- Jeśli w nagraniu nie ma żadnej mowy, zwróć dokładnie jedną linię: "# Brak mowy".',
-        '', 'Zwróć WYŁĄCZNIE Markdown: bez wstępu, komentarzy i bloków kodu.'].join('\n');
-    }
-    return [...rules,
-      '',
-      'Wskazanie miejsca:',
-      '- Jeśli na początku nagrania mówiący wskazuje, gdzie dodać notatkę (np. "dodaj do kazania niedzielnego", "w notatce o rowerze", "do …"), wybierz numer najlepiej pasującej notatki z listy poniżej i NIE włączaj tej frazy do tekstu.',
-      '- Jeśli miejsca nie wskazano albo żadna pozycja wyraźnie nie pasuje, "cel" to null. Nie zgaduj miejsca z samej treści notatki.',
-      '',
-      `Format tekstu: gdy cel jest wskazany — ${fmtTarget}. Gdy cel to null — ${fmtNew}.`,
-      'Jeśli w nagraniu nie ma żadnej mowy, "tekst" to "# Brak mowy".',
-      '',
-      'Zwróć WYŁĄCZNIE JSON: {"cel": numer albo null, "tekst": "zredagowany Markdown"}.',
-      '',
-      'Lista notatek (numer: tytuł):',
-      ...cands.map((n, i) => `${i + 1}: ${clip(plain(n.text), 80)}`),
-    ].join('\n');
+    if (cands.length) {
+      lines.push('',
+        'Wskazanie miejsca:',
+        '- Jeśli na początku nagrania mówiący wskazuje, gdzie dodać notatkę (np. "dodaj do kazania niedzielnego", "w notatce o rowerze", "do …"), wybierz numer najlepiej pasującej notatki z listy poniżej i NIE włączaj tej frazy do tekstu.',
+        '- Jeśli miejsca nie wskazano albo żadna pozycja wyraźnie nie pasuje, "cel" to null. Nie zgaduj miejsca z samej treści notatki.',
+        '', `Format tekstu: gdy cel jest wskazany — ${fmtTarget}. Gdy cel to null — ${fmtNew}.`);
+    } else lines.push('', `Format tekstu: ${targetId ? fmtTarget : fmtNew}. "cel" zawsze null.`);
+    lines.push('Jeśli w nagraniu nie ma żadnej mowy, "tekst" to "# Brak mowy".', '',
+      'Zwróć WYŁĄCZNIE JSON: {"cel": numer albo null, "tekst": "zredagowany Markdown", "tagi": ["tag"], "ulubione": true lub false}.');
+    if (cands.length) lines.push('', 'Lista notatek (numer: tytuł):', ...cands.map((n, i) => `${i + 1}: ${clip(plain(n.text), 80)}`));
+    return lines.join('\n');
   }
 
   const blobToB64 = (blob) => new Promise((res, rej) => {
@@ -3741,25 +3763,26 @@ ${nodes.map(note).join('\n')}
   async function processVoice(blob, targetId) {
     setVoicePhase('busy');
     const ctrl = voice.ctrl = new AbortController();
-    // bez wybranej notatki model dostaje same tytuły notatek głównych (bez #poufne, bez treści), żeby mógł rozpoznać wskazanie celu z nagrania
+    // bez wybranej notatki model dostaje same tytuły notatek głównych (bez #poufne, bez treści), żeby mógł rozpoznać wskazanie celu z nagrania;
+    // istniejące tagi (z tych samych notatek) pomagają dopasować komendę „tag …”
     const cands = targetId ? [] : voiceCandidates();
+    const tags = allTags(voiceCandidates()).map((x) => x.tag).filter((t) => t !== CONF_TAG).slice(0, 60);
     try {
       const audio = await audioForGemini(blob);
       if (audio.data.length > 19 * 1048576) throw new Error('Nagranie jest za duże — nagraj krócej.');
-      const raw = await askGemini({ audio, prompt: voicePrompt(targetId, cands), temp: 0.2, json: cands.length > 0 }, ctrl.signal);
+      const raw = await askGemini({ audio, prompt: voicePrompt(targetId, cands, tags), temp: 0.2, json: true }, ctrl.signal);
       if (voice.cancelled || ctrl.signal.aborted) return;
-      let md = '', dest = targetId || '';
-      if (cands.length) {
-        let o = null;
-        try { o = JSON.parse(cleanAiMd(raw)); } catch (e) { /* model nie zwrócił JSON-a — traktujemy odpowiedź jak sam tekst */ }
-        if (o && typeof o === 'object') {
-          md = cleanAiMd(o.tekst);
-          const c = cands[Number(o.cel) - 1];
-          if (c) dest = c.id;
-        } else md = cleanAiMd(raw);
+      let md = '', dest = targetId || '', outTags = [], fav = false, o = null;
+      try { o = JSON.parse(cleanAiMd(raw)); } catch (e) { /* model nie zwrócił JSON-a — traktujemy odpowiedź jak sam tekst */ }
+      if (o && typeof o === 'object' && !Array.isArray(o)) {
+        md = cleanAiMd(o.tekst);
+        const c = cands[Number(o.cel) - 1];
+        if (c) dest = c.id;
+        outTags = uniq((Array.isArray(o.tagi) ? o.tagi : []).map((t) => cleanTag(String(t).replace(/^#/, ''))).filter(Boolean));
+        fav = o.ulubione === true;
       } else md = cleanAiMd(raw);
       if (!md || /^#\s*Brak mowy\s*$/i.test(md)) { toast('Nie usłyszałem treści notatki — spróbuj jeszcze raz.', { duration: 5000 }); return; }
-      openVoiceDialog(md, dest, targetId);
+      openVoiceDialog(md, dest, targetId, outTags, fav);
     } catch (e) {
       if (e && e.name === 'AbortError') return;
       // nagranie zostaje w pamięci, więc po błędzie sieci / przeciążeniu można ponowić bez dyktowania od nowa
@@ -3773,7 +3796,8 @@ ${nodes.map(note).join('\n')}
   const voiceCandidates = () => activeRoots().filter((n) => !n.tags.includes(CONF_TAG)).slice(0, 150);
 
   // destId: proponowany cel (wybrana notatka albo wskazana głosem; '' = nowa notatka główna); pickedId: notatka wybrana w pasku przed nagraniem
-  function openVoiceDialog(md, destId, pickedId) {
+  // Tagi i „ulubione” dotyczą notatki głównej: nowej albo (przy dopisywaniu) tej, do której wpis trafia.
+  function openVoiceDialog(md, destId, pickedId, tags0 = [], fav0 = false) {
     let dlg = document.getElementById('voiceDlg');
     if (!dlg) {
       dlg = h('dialog', { id: 'voiceDlg', class: 'sheet', 'aria-label': 'Notatka głosowa' });
@@ -3792,6 +3816,9 @@ ${nodes.map(note).join('\n')}
       picked ? h('option', { value: picked.id }, 'Pod: ' + clip(plain(picked.text), 60)) : null,
       roots.map((n) => h('option', { value: n.id }, 'Pod: ' + clip(plain(n.text), 60))));
     sel.value = [...sel.options].some((o) => o.value === destId) ? destId : '';
+    const tagIn = h('input', { class: 'voice-dest', type: 'text', 'aria-label': 'Tagi', placeholder: 'np. kazanie, rower', autocomplete: 'off', autocapitalize: 'off' });
+    tagIn.value = tags0.join(', ');
+    const favCb = h('input', { type: 'checkbox', checked: fav0 ? '' : null });
     const refresh = () => { const n = countNodes(parseMarkdown(ta.value)); info.textContent = n ? `Wpisów do dodania: ${n}` : 'Nie rozpoznano żadnych wpisów (listy „- ” i nagłówki #).'; go.disabled = !n; };
     ta.addEventListener('input', refresh);
     go.addEventListener('click', () => {
@@ -3800,10 +3827,13 @@ ${nodes.map(note).join('\n')}
       dlg.close();
       parsed.forEach((x) => { x.voice = true; });          // ikona mikrofonu przy wpisach dodanych głosem (tylko poziom najwyższy)
       const dest = sel.value ? locate(sel.value) : null;   // cel mógł zniknąć w międzyczasie → wtedy nowa notatka główna
+      const tags = uniq(tagIn.value.split(/[,\s]+/).map((t) => cleanTag(t.replace(/^#/, ''))).filter(Boolean)), fav = favCb.checked;
       if (!dest && isArch()) setView('main');
       destructive(`Dodano ${n} ${n === 1 ? 'wpis' : 'wpisów'} głosem`, () => {
-        if (dest) { dest.node.collapsed = false; dest.node.children.push(...parsed); }
-        else { state.roots = [...state.roots, ...parsed]; state.targetId = null; }
+        let holders;                                       // notatki główne, na których ustawiamy tagi i gwiazdkę
+        if (dest) { dest.node.collapsed = false; dest.node.children.push(...parsed); holders = [pathTo(dest.node.id)[0]]; }
+        else { state.roots = [...state.roots, ...parsed]; state.targetId = null; holders = parsed; }
+        for (const r of holders) { if (!r) continue; if (tags.length) r.tags = uniq([...r.tags, ...tags]); if (fav) r.fav = true; }
       });
       setTimeout(() => flash(parsed[0].id), 50);
     });
@@ -3814,6 +3844,8 @@ ${nodes.map(note).join('\n')}
       h('label', { class: 'voice-lbl' }, 'Dodaj do:'), sel,
       h('p', { class: 'hint' }, 'Sprawdź i popraw tekst przed dodaniem.'),
       ta, info,
+      h('label', { class: 'voice-lbl' }, 'Tagi notatki głównej (po przecinku):'), tagIn,
+      h('label', { class: 'check', style: 'margin-top:.4rem' }, favCb, h('span', {}, 'Ulubione ★')),
       h('div', { class: 'btn-row', style: 'margin-top:.5rem' },
         h('button', { class: 'btn', type: 'button', onclick: () => dlg.close() }, 'Anuluj'),
         go)));
@@ -4949,14 +4981,23 @@ ${nodes.map(note).join('\n')}
 
   /* ================= Udostępnianie do aplikacji (Web Share Target) i skróty ikony =================
      Android: „Udostępnij” w innej aplikacji → MindNotes (wymaga zainstalowanej PWA; manifest: share_target, GET ./?title=&text=&url=).
-     Wpis trafia do notatki „Skrzynka” (tworzonej automatycznie) albo jako nowa notatka główna.
-     Skróty ikony (długie przytrzymanie): ?action=new | search | inbox. Treść jest tylko tekstem (nigdy HTML). */
-  const INBOX = '📥 Skrzynka';   // tytuł tworzonej notatki; wyszukiwanie niżej szuka tylko słowa „skrzynka” w tytule, więc ikona i dopiski nie przeszkadzają
-  // Skrzynka = aktywna notatka główna, której tytuł ZAWIERA „skrzynka” (bez względu na wielkość liter, ikonę i dopiski).
-  // Gdy takich jest kilka, wygrywa ta z tagiem #skrzynka, potem ta o najkrótszym tytule.
+     Wpis trafia do notatki „Inbox” (tworzonej automatycznie) albo jako nowa notatka główna.
+     Skróty ikony (długie przytrzymanie): ?action=new | search | inbox | record. Treść jest tylko tekstem (nigdy HTML). */
+  const INBOX = '📥 Inbox';   // tytuł tworzonej notatki; wyszukiwanie niżej szuka tylko słowa „inbox” (albo dawnej „skrzynka”) w tytule, więc ikona i dopiski nie przeszkadzają
+  const INBOX_WORDS = ['inbox', 'skrzynka'];   // „skrzynka” zostaje rozpoznawana, żeby stare notatki działały bez zmian
+  // Inbox = aktywna notatka główna, której tytuł ZAWIERA „inbox” (albo „skrzynka”) — bez względu na wielkość liter, ikonę i dopiski.
+  // Gdy takich jest kilka, wygrywa ta z tagiem #inbox (lub #skrzynka), potem ta o najkrótszym tytule.
+  const inboxTag = (n) => n.tags.some((t) => INBOX_WORDS.includes(t));
   const findInbox = () => state.roots
-    .filter((n) => !n.archived && !isStudyNode(n) && plain(n.text).toLowerCase().includes('skrzynka'))
-    .sort((a, b) => (b.tags.includes('skrzynka') - a.tags.includes('skrzynka')) || (plain(a.text).length - plain(b.text).length))[0] || null;
+    .filter((n) => !n.archived && !isStudyNode(n) && INBOX_WORDS.some((w) => plain(n.text).toLowerCase().includes(w)))
+    .sort((a, b) => (inboxTag(b) - inboxTag(a)) || (plain(a.text).length - plain(b.text).length))[0] || null;
+  // jednorazowo (przy każdym starcie, idempotentnie): dawna notatka „📥 Skrzynka” zmienia nazwę na „📥 Inbox”, a tag #skrzynka na #inbox
+  function migrateInbox() {
+    for (const n of state.roots) {
+      if (n.archived || plain(n.text).trim() !== '📥 Skrzynka') continue;
+      n.text = INBOX; n.tags = uniq(n.tags.map((t) => (t === 'skrzynka' ? 'inbox' : t)));
+    }
+  }
 
   // title / text / url → jedna linia wpisu (węzły są jednowierszowe, max 500 znaków jak pole dodawania)
   function sharedEntry(q) {
@@ -4980,33 +5021,34 @@ ${nodes.map(note).join('\n')}
       mode = await ask({
         title: 'Dodać do notatnika?',
         message: (text.length > 300 ? text.slice(0, 300) + '…' : text) + (cut ? ' (treść przycięta do 500 znaków)' : ''),
-        actions: [{ value: 'inbox', label: `Dodaj do Skrzynki`, kind: 'primary' }, { value: 'root', label: 'Jako nową notatkę' }, { value: '', label: 'Anuluj' }],
+        actions: [{ value: 'inbox', label: 'Dodaj do Inbox', kind: 'primary' }, { value: 'root', label: 'Jako nową notatkę' }, { value: '', label: 'Anuluj' }],
       });
       if (!mode) return;
     }
     let inbox = null, created = false, node = null;
     if (mode === 'inbox') {
       inbox = findInbox();
-      if (!inbox) { inbox = addNode(null, INBOX + ' #skrzynka'); created = true; }
+      if (!inbox) { inbox = addNode(null, INBOX + ' #inbox'); created = true; }
       node = inbox && addNode(inbox.id, text);
     } else node = addNode(null, text);
     if (!node) { toast('Nie udało się dodać wpisu.'); return; }
     saveNotes(); render(); flash(node.id);
     if (!inbox) toast('Dodano nową notatkę.', { duration: 6000 });
-    else if (state.settings.shareInstant) toast(`Dodano do Skrzynki.`, { action: 'Cofnij', duration: 8000, onAction: () => {
+    else if (state.settings.shareInstant) toast('Dodano do Inbox.', { action: 'Cofnij', duration: 8000, onAction: () => {
       removeNode(node.id);
       if (created && !inbox.children.length) removeNode(inbox.id);
       saveNotes(); render(); toast('Cofnięto.');
     } });
-    else toast(`Dodano do Skrzynki.`, { action: 'Otwórz', duration: 8000, onAction: () => setFocus(inbox.id, 'nav-fwd') });
+    else toast('Dodano do Inbox.', { action: 'Otwórz', duration: 8000, onAction: () => setFocus(inbox.id, 'nav-fwd') });
   }
 
   function handleShortcut(action) {
     if (action === 'new') $('#cInput').focus();
     else if (action === 'search') { state.view = 'main'; state.filter.open = true; render(); $('#fInput').focus(); }
+    else if (action === 'record') { state.view = 'main'; state.targetId = null; render(); startVoice(); }   // skrót „Nagraj notatkę”: od razu zaczyna nagrywanie
     else if (action === 'inbox') {
       const n = findInbox();
-      if (n) { state.view = 'main'; setFocus(n.id); } else toast('Skrzynka pojawi się po pierwszym udostępnieniu.');
+      if (n) { state.view = 'main'; setFocus(n.id); } else toast('Inbox pojawi się po pierwszym udostępnieniu.');
     }
   }
 
@@ -5019,6 +5061,60 @@ ${nodes.map(note).join('\n')}
     try { history.replaceState(null, '', location.pathname); } catch (e) { /* ignoruj */ }
     try { if (shared) await handleShare(q); else handleShortcut(action); }
     catch (e) { console.warn('Udostępnianie:', e); toast('Nie udało się obsłużyć udostępnionej treści.'); }
+  }
+
+  /* ================= Usunięte (kosz) =================
+     Menu (⋯) → Usunięte: lista notatek usuniętych w ciągu ostatnich 30 dni. Przywrócenie wraca do dawnego rodzica (jeśli jeszcze jest),
+     w przeciwnym razie jako notatka główna. „Usuń na zawsze” i „Opróżnij” pytają o potwierdzenie. */
+  function openTrash() {
+    let dlg = document.getElementById('trashDlg');
+    if (!dlg) {
+      dlg = h('dialog', { id: 'trashDlg', class: 'sheet', 'aria-label': 'Usunięte' });
+      dlg.addEventListener('click', (e) => { if (e.target === dlg) dlg.close(); });
+      document.body.append(dlg);
+    }
+    const restore = (e) => {
+      const parent = e.parentId ? locate(e.parentId) : null;
+      destructive('Przywrócono notatkę', () => {
+        state.trash = state.trash.filter((x) => x.id !== e.id);
+        if (parent) { parent.node.collapsed = false; parent.node.children.push(e.node); }
+        else { e.node.archived = false; state.roots.push(e.node); }
+      });
+      setTimeout(() => flash(e.node.id), 50);
+      paint();
+    };
+    const purge = async (e) => {
+      const ans = await ask({ title: 'Usunąć na zawsze?', message: `„${clip(plain(e.node.text), 80)}” zniknie bezpowrotnie.`, actions: [{ value: 'del', label: 'Usuń na zawsze', kind: 'danger' }, { value: '', label: 'Anuluj' }] });
+      if (ans !== 'del') return;
+      state.trash = state.trash.filter((x) => x.id !== e.id); saveNotes(); paint();
+    };
+    const emptyAll = async () => {
+      const ans = await ask({ title: 'Opróżnić Usunięte?', message: `Zniknie ${state.trash.length} ${state.trash.length === 1 ? 'notatka' : 'notatek'}. Tego nie da się cofnąć.`, actions: [{ value: 'del', label: 'Opróżnij', kind: 'danger' }, { value: '', label: 'Anuluj' }] });
+      if (ans !== 'del') return;
+      state.trash = []; saveNotes(); paint();
+    };
+    function paint() {
+      const items = state.trash;
+      dlg.replaceChildren(h('div', { class: 'sheet-inner' },
+        h('div', { class: 'sheet-head' },
+          h('h2', {}, 'Usunięte'),
+          h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Zamknij', onclick: () => dlg.close() }, icon('x'))),
+        h('p', { class: 'hint', style: 'margin-top:0' }, `Notatki usunięte w ciągu ostatnich ${TRASH_DAYS} dni. Starsze znikają same.`),
+        items.length ? h('ul', { class: 'trash-list' }, items.map((e) => {
+          const kids = countNodes(e.node.children);
+          return h('li', { class: 'trash-row' },
+            h('div', { class: 'trash-main' },
+              h('b', {}, clip(plain(e.node.text), 120)),
+              h('span', { class: 'trash-meta' }, [`usunięto ${fmtDate(e.at)}`, e.parentTitle ? `z: ${clip(e.parentTitle, 40)}` : '', kids ? `+${kids} ${kids === 1 ? 'podwęzeł' : 'podwęzłów'}` : ''].filter(Boolean).join(' · '))),
+            h('button', { class: 'icon-btn', type: 'button', title: 'Przywróć', 'aria-label': 'Przywróć', onclick: () => restore(e) }, icon('unarchive')),
+            h('button', { class: 'icon-btn', type: 'button', title: 'Usuń na zawsze', 'aria-label': 'Usuń na zawsze', onclick: () => purge(e) }, icon('trash')));
+        })) : h('p', { class: 'hint trash-empty' }, 'Brak usuniętych notatek.'),
+        h('div', { class: 'btn-row', style: 'margin-top:.6rem' },
+          h('button', { class: 'btn', type: 'button', onclick: () => dlg.close() }, 'Zamknij'),
+          items.length ? h('button', { class: 'btn danger', type: 'button', onclick: emptyAll }, 'Opróżnij') : null)));
+    }
+    paint();
+    if (!dlg.open) dlg.showModal();
   }
 
   /* ================= Menu główne (⋯) ================= */
@@ -5053,6 +5149,7 @@ ${nodes.map(note).join('\n')}
       item('map', 'Podgląd mapy myśli', openMapView),
       item('file', 'Podgląd HTML', openDocView),
       item('tag', 'Tagi i grupy', openTagsDialog),
+      item('trash', 'Usunięte' + (state.trash.length ? ` (${state.trash.length})` : ''), openTrash),
       h('hr', {}),
       item('unfold', 'Rozwiń wszystko', () => { setCollapsedAll(state.roots, false); saveNotes(); render(); }),
       item('fold', 'Zwiń wszystko', collapseAll),
@@ -5196,9 +5293,9 @@ ${nodes.map(note).join('\n')}
             (e) => { s.autoNest = e.target.checked; saveSettings(); })),
         h('div', { class: 'section' },
           h('h3', {}, 'Udostępnianie do aplikacji'),
-          check('Zapisuj udostępnione treści od razu do Skrzynki (bez pytania)', s.shareInstant,
+          check('Zapisuj udostępnione treści od razu do Inbox (bez pytania)', s.shareInstant,
             (e) => { s.shareInstant = e.target.checked; saveSettings(); }),
-          h('p', { class: 'hint' }, 'Android: w innej aplikacji wybierz „Udostępnij” i wskaż MindNotes (musi być zainstalowana). Wpis trafia do notatki „📥 Skrzynka”. Bez tej opcji najpierw zobaczysz podgląd i wybierzesz, gdzie go dodać.'))),
+          h('p', { class: 'hint' }, 'Android: w innej aplikacji wybierz „Udostępnij” i wskaż MindNotes (musi być zainstalowana). Wpis trafia do notatki „📥 Inbox”. Bez tej opcji najpierw zobaczysz podgląd i wybierzesz, gdzie go dodać.'))),
 
       group('ai', 'Zdjęcia i AI', aiSettingsSection()),
 

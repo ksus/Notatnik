@@ -17,8 +17,9 @@
     "params": { "title": "title", "text": "text", "url": "url" }
   },
   "shortcuts": [
+    { "name": "Nagraj notatkę", "short_name": "Nagraj", "url": "./?action=record", "icons": [{ "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png" }] },
     { "name": "Nowa notatka", "short_name": "Nowa", "url": "./?action=new", "icons": [{ "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png" }] },
-    { "name": "Skrzynka", "short_name": "Skrzynka", "url": "./?action=inbox", "icons": [{ "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png" }] },
+    { "name": "Inbox", "short_name": "Inbox", "url": "./?action=inbox", "icons": [{ "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png" }] },
     { "name": "Szukaj", "short_name": "Szukaj", "url": "./?action=search", "icons": [{ "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png" }] }
   ],
   "icons": [

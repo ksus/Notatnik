@@ -996,3 +996,12 @@ mark { background: rgba(255, 208, 0, .5); color: inherit; border-radius: .2em; p
   background: var(--bg); color: inherit; font: inherit; font-size: max(16px, 1rem);
 }
 .voice-mark { display: inline-flex; align-items: center; color: var(--muted); }
+
+/* ===== Usunięte (kosz) ===== */
+.trash-list { list-style: none; margin: 0; padding: 0; }
+.trash-row { display: flex; align-items: center; gap: .3rem; padding: .55rem 0; border-top: 1px solid var(--line); }
+.trash-row:first-child { border-top: 0; }
+.trash-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: .15rem; }
+.trash-main b { font-weight: 600; overflow-wrap: anywhere; }
+.trash-meta { font-size: .8rem; color: var(--muted); }
+.trash-empty { text-align: center; padding: 1.2rem 0; }
