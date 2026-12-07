@@ -4,6 +4,7 @@ Notatnik w formie drzewa / mapy myśli. Czysty HTML + CSS + JavaScript, bez budo
 Działa offline, zapisuje dane lokalnie na urządzeniu, eksportuje i importuje pliki `.md`
 eksportuje mapę myśli do SVG, PNG i HTML oraz sformatowany widok notatek do HTML.
 
+
 ## Instalacja na telefonie
 
 - **Android (Chrome):** menu ⋮ → *Zainstaluj aplikację* (lub przycisk w Ustawieniach → *Aplikacja i dane*).
