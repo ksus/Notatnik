@@ -1366,7 +1366,7 @@
   /* ================= Skracanie długich wpisów na liście =================
      Wpis dłuższy niż `clampWords` słów (+ mały zapas) jest na liście ucięty do tylu słów, z „…” i linkiem „więcej”,
      który otwiera wątek tego wpisu (tam nagłówek pokazuje pełny tekst). Tylko widok: dane, eksport i edycja bez zmian.
-     Wyłączone w archiwum (nie ma tam wątków) i w studiach 3xZ (pełne wersety). */
+     Tylko widok główny: w widoku wątku, w archiwum i w studiach 3xZ (pełne wersety) tekst jest pełny. */
   const CLAMP_SLACK = 3;   // nie ucinamy, gdyby miało zniknąć zaledwie kilka słów
   const wordCount = (str) => { const m = String(str).match(/\S+/g); return m ? m.length : 0; };
   // Obcina już wyrenderowany fragment (z pogrubieniami, linkami itd.) do `max` słów; true = coś ucięto.
@@ -1388,7 +1388,7 @@
   function rowInline(n, text, noClamp) {
     const frag = renderInline(text);
     const s = state.settings;
-    if (!s.clamp || noClamp || isArch()) return frag;
+    if (!s.clamp || noClamp || isArch() || focusInfo()) return frag;   // w widoku wątku zawsze pełny tekst
     if (wordCount(plain(text)) <= s.clampWords + CLAMP_SLACK) return frag;
     const root = pathTo(n.id)[0];
     if (root && isStudyNode(root)) return frag;
