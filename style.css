@@ -134,7 +134,7 @@ button.chip.on { background: var(--accent); color: var(--accent-ink); }
 }
 .body:active { background: var(--surface-2); }
 .text { overflow-wrap: anywhere; line-height: 1.45; }
-.row.top .text { font-weight: 600; }
+.row.top .text { font-weight: 600; font-size: 1.1em; }   /* notatka główna na liście: lekko większa niż podwęzły */
 .meta { display: flex; flex-wrap: wrap; align-items: center; gap: .3rem; margin-top: .1rem; font-size: .72rem; color: var(--muted); }
 .meta:empty { display: none; }
 .count { background: var(--surface-2); border-radius: 999px; padding: 0 .45rem; }
