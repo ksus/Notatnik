@@ -1316,7 +1316,7 @@
   }
   function armFoldSwipe(el, node) {
     el.addEventListener('pointerdown', (e) => {
-      if (!e.isPrimary || (e.pointerType === 'mouse' && e.button !== 0) || e.target.closest('.crumbs, .fav-btn, .fold-btn')) return;
+      if (!e.isPrimary || (e.pointerType === 'mouse' && e.button !== 0) || e.target.closest('.crumbs, .fav-btn, .fold-btn, .ai-title-btn')) return;
       const pid = e.pointerId, x0 = e.clientX, y0 = e.clientY;
       const off = () => { el.removeEventListener('pointermove', onMove); el.removeEventListener('pointerup', off); el.removeEventListener('pointercancel', off); el.removeEventListener('pointerleave', off); };
       const onMove = (ev) => {
@@ -1346,7 +1346,13 @@
     }
     const task = taskOf(n.text);
     const folded = hasFolded(n.children);
-    const head = h('div', { class: 'focus-head' }, nav,
+    // długa notatka (taka, którą lista skraca) → mały przycisk „Skróć tytuł (AI)” nad tekstem; używa istniejącej funkcji createTitleAi
+    const body = task ? task.rest : n.text, root = path[0];
+    const longText = wordCount(plain(body)) > state.settings.clampWords + CLAMP_SLACK && plain(body).length >= TITLE_MIN;
+    const aiTitleBtn = longText && !(root && (root.tags.includes(CONF_TAG) || isStudyNode(root)))
+      ? h('button', { class: 'ai-title-btn', type: 'button', title: 'Krótki tytuł (AI) zajmie miejsce tekstu, a pełna treść trafi do pierwszego podwęzła',
+          onclick: () => createTitleAi(n.id) }, icon('title', '1em'), 'Skróć tytuł (AI)') : null;
+    const head = h('div', { class: 'focus-head' }, nav, aiTitleBtn,
       h('div', { class: 'focus-row' },
         h('button', { class: 'focus-title' + (task && task.done ? ' done' : ''), type: 'button', title: 'Edytuj notatkę (przesuń w bok: rozwiń / zwiń wszystko)',
           onclick: () => { if (Date.now() < noClickUntil) return; openNodeSheet(n.id); } },

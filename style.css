@@ -414,6 +414,12 @@ a.ext-link { color: var(--accent); text-decoration: underline; text-underline-of
   display: inline-flex; align-items: center; justify-content: center;
 }
 .fold-btn:active { background: var(--surface-2); }
+.ai-title-btn {
+  display: inline-flex; align-items: center; gap: .35rem; margin: .1rem .3rem .25rem; padding: .3rem .7rem; border-radius: 999px;
+  font-size: .78rem; font-weight: 600; color: var(--accent); background: var(--accent-soft); touch-action: manipulation;
+}
+.ai-title-btn .ico { width: 1em; height: 1em; }
+.ai-title-btn:active { opacity: .6; }
 .crumbs { display: flex; flex-wrap: wrap; align-items: center; gap: 0 .1rem; font-size: .8rem; color: var(--muted); }
 .crumb { color: var(--accent); padding: .35rem .3rem; border-radius: .5rem; max-width: 9rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .crumb:active { background: var(--accent-soft); }
