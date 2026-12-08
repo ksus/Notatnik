@@ -1302,6 +1302,37 @@
       setFocus(toId, 'nav-back');
     }
   }
+  /* ----- Widok wątku: rozwijanie / zwijanie wszystkich podwęzłów bieżącej notatki -----
+     Przycisk przy tytule oraz przesunięcie palca w bok po nagłówku (w prawo = rozwiń wszystko, w lewo = zwiń wszystko).
+     Pionowy ruch zostaje zwykłym przewijaniem listy, a dotknięcie tytułu nadal otwiera edycję. */
+  const hasBranches = (node) => node.children.some((c) => c.children.length);
+  const hasFolded = (list) => list.some((c) => c.children.length && (c.collapsed || hasFolded(c.children)));
+  function foldBranch(node, expand) {
+    let changed = 0;
+    (function walk(list) { for (const c of list) { if (c.children.length) { if (!!c.collapsed === expand) { c.collapsed = !expand; changed++; } walk(c.children); } } })(node.children);
+    if (changed) { saveNotes(); render(); }
+    toast(changed ? (expand ? 'Rozwinięto wszystkie podwęzły' : 'Zwinięto wszystkie podwęzły')
+      : !hasBranches(node) ? 'Ta notatka nie ma zagnieżdżonych gałęzi' : (expand ? 'Wszystko jest już rozwinięte' : 'Wszystko jest już zwinięte'), { duration: 2500 });
+  }
+  function armFoldSwipe(el, node) {
+    el.addEventListener('pointerdown', (e) => {
+      if (!e.isPrimary || (e.pointerType === 'mouse' && e.button !== 0) || e.target.closest('.crumbs, .fav-btn, .fold-btn')) return;
+      const pid = e.pointerId, x0 = e.clientX, y0 = e.clientY;
+      const off = () => { el.removeEventListener('pointermove', onMove); el.removeEventListener('pointerup', off); el.removeEventListener('pointercancel', off); el.removeEventListener('pointerleave', off); };
+      const onMove = (ev) => {
+        if (ev.pointerId !== pid) return;
+        const dx = ev.clientX - x0, dy = ev.clientY - y0;
+        if (Math.abs(dy) > 12 && Math.abs(dy) > Math.abs(dx)) { off(); return; }   // ruch w pionie = zwykłe przewijanie
+        if (Math.abs(dx) >= 70 && Math.abs(dx) > Math.abs(dy) * 2) {
+          off(); noClickUntil = Date.now() + 400;   // po geście nie otwieraj edycji
+          try { navigator.vibrate && navigator.vibrate(12); } catch (err) { /* ignoruj */ }
+          foldBranch(node, dx > 0);
+        }
+      };
+      el.addEventListener('pointermove', onMove); el.addEventListener('pointerup', off);
+      el.addEventListener('pointercancel', off); el.addEventListener('pointerleave', off);
+    });
+  }
   function buildFocusHead(fo) {
     const n = fo.node, isRoot = !fo.parent, path = pathTo(n.id);
     const crumbs = [{ label: 'Wszystkie', id: null, level: 0 }, ...path.slice(0, -1).map((x, i) => ({ label: plain(x.text), id: x.id, level: i + 1 }))];
@@ -1314,17 +1345,22 @@
       h('span', { class: 'crumb-sep', 'aria-hidden': 'true' }, '›'));
     }
     const task = taskOf(n.text);
-    return h('div', { class: 'focus-head' }, nav,
+    const folded = hasFolded(n.children);
+    const head = h('div', { class: 'focus-head' }, nav,
       h('div', { class: 'focus-row' },
-        h('button', { class: 'focus-title' + (task && task.done ? ' done' : ''), type: 'button', title: 'Edytuj notatkę', onclick: () => openNodeSheet(n.id) },
+        h('button', { class: 'focus-title' + (task && task.done ? ' done' : ''), type: 'button', title: 'Edytuj notatkę (przesuń w bok: rozwiń / zwiń wszystko)',
+          onclick: () => { if (Date.now() < noClickUntil) return; openNodeSheet(n.id); } },
           renderInline(task ? task.rest : n.text)),
-        ),
+        hasBranches(n) ? h('button', { class: 'fold-btn', type: 'button', title: folded ? 'Rozwiń wszystkie podwęzły' : 'Zwiń wszystkie podwęzły',
+          'aria-label': folded ? 'Rozwiń wszystkie podwęzły' : 'Zwiń wszystkie podwęzły', onclick: () => foldBranch(n, folded) }, icon(folded ? 'unfold' : 'fold', '1.15em')) : null),
       isRoot ? h('div', { class: 'meta focus-meta' },
         ...n.tags.map(tagChip),
         h('button', { class: 'fav-btn' + (n.fav ? ' on' : ''), type: 'button', 'aria-pressed': String(!!n.fav),
           title: n.fav ? 'Usuń z ulubionych' : 'Dodaj do ulubionych', 'aria-label': n.fav ? 'Usuń z ulubionych' : 'Dodaj do ulubionych',
           onclick: () => { n.fav = !n.fav; saveNotes(); render(); } }, icon('star', '1.15em', !!n.fav)),
         h('time', { datetime: n.created }, fmtDate(n.created))) : null);
+    armFoldSwipe(head, n);
+    return head;
   }
 
   /* ================= Skracanie długich wpisów na liście =================
