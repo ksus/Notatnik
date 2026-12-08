@@ -106,6 +106,25 @@ button.chip.on { background: var(--accent); color: var(--accent-ink); }
 .chip .x { display: inline-flex; margin-right: -.25rem; padding: .15rem; border-radius: 50%; }
 .chip.suggest { background: transparent; border: 1px dashed var(--line); color: var(--muted); }
 
+/* ===== Przypięte notatki: pasek skrótów pod nagłówkiem ===== */
+#pinbar { flex: none; border-bottom: 1px solid var(--line); box-shadow: 0 3px 8px rgba(0, 0, 0, .05); position: relative; z-index: 1; }
+.pin-strip {
+  display: flex; gap: .5rem; padding: .15rem 1.4rem .55rem .9rem; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none;
+  -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 1.2rem), transparent); mask-image: linear-gradient(to right, #000 calc(100% - 1.2rem), transparent);
+}
+.pin-strip::-webkit-scrollbar { display: none; }
+.pin-chip {
+  flex: none; max-width: 12.5rem; min-height: 40px; box-sizing: border-box; display: inline-flex; align-items: center; gap: .4rem;
+  padding: 0 .85rem 0 .7rem; border-radius: 999px; background: var(--accent-soft); color: var(--accent);
+  font-size: .88rem; font-weight: 600; white-space: nowrap; touch-action: manipulation;
+}
+.pin-chip > span:last-child { overflow: hidden; text-overflow: ellipsis; }
+.pin-chip:active { opacity: .65; }
+.pin-chip.current { background: var(--accent); color: #fff; }
+.pin-mark { display: inline-flex; align-items: center; color: var(--accent); }
+.pin-toggle { width: 100%; margin: .2rem 0 .4rem; }
+.pin-toggle.on { color: var(--accent); background: var(--accent-soft); }
+
 /* ===== Drzewo ===== */
 #main {
   flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain;

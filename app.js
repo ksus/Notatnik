@@ -68,6 +68,7 @@
     open: '<path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/>',
     more: '<circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/>',
     book: '<path d="M4 5a2 2 0 0 1 2-2h13v16H6a2 2 0 0 0-2 2z"/><path d="M4 19V5M9 7h6"/>',
+    pin: '<path d="M9 3h6l-1 6 3 3v2H7v-2l3-3zM12 14v7"/>',
     unfold: '<path d="m7 15 5 5 5-5M7 9l5-5 5 5"/>',
     fold: '<path d="m7 20 5-5 5 5M7 4l5 5 5-5"/>',
     map: '<circle cx="5" cy="12" r="2.2"/><circle cx="19" cy="5.5" r="2.2"/><circle cx="19" cy="18.5" r="2.2"/><path d="M7.2 12h3.3c2 0 2.5-1 2.5-2.5v-1c0-1 .8-3 4-3M7.2 12h3.3c2 0 2.5 1 2.5 2.5v1c0 1 .8 3 4 3"/>',
@@ -239,6 +240,7 @@
         tags: Array.isArray(n.tags) ? uniq(n.tags.map(cleanTag).filter(Boolean)) : [],
         collapsed: !!n.collapsed,
         fav: !!n.fav,
+        ...(n.pinned ? { pinned: Math.max(1, Number(n.pinned) || 1) } : {}),   // przypięte: skrót pod nagłówkiem (czas przypięcia = kolejność)
         ...(n.voice ? { voice: true } : {}),   // wpis dodany głosem (ikona mikrofonu)
         archived: depth === 0 && !!n.archived,   // archiwum dotyczy tylko notatek głównych
         children: sanitizeNodes(n.children, depth + 1),
@@ -1192,6 +1194,44 @@
   }
 
   // przycisk Archiwum (z licznikiem), pasek archiwum i widoczność paska dodawania
+  /* ================= Przypięte notatki (skróty pod nagłówkiem) =================
+     Każdą notatkę lub podwęzeł można przypiąć (okno notatki → „Przypnij”). Przypięte pokazują się jako chipy w pasku pod nagłówkiem,
+     widocznym na liście i w wątkach; dotknięcie otwiera wątek tej notatki. Notatka zostaje na swoim miejscu (w wierszu jest tylko mała pinezka).
+     Limit PIN_MAX; kolejność = kolejność przypinania; przypięte w archiwum nie pokazują się, dopóki notatka jest zarchiwizowana. */
+  const PIN_MAX = 5;
+  function pinnedNodes() {
+    const out = [];
+    (function walk(list) { for (const n of list) { if (n.pinned) out.push(n); walk(n.children); } })(activeRoots());
+    return out.sort((a, b) => a.pinned - b.pinned);
+  }
+  function togglePin(id) {
+    const l = locate(id); if (!l) return;
+    if (l.node.pinned) { delete l.node.pinned; return; }
+    if (pinnedNodes().length >= PIN_MAX) {   // toast po odświeżeniu okna notatki, które inaczej by go zasłoniło
+      setTimeout(() => toast(`Możesz mieć najwyżej ${PIN_MAX} przypiętych. Odepnij którąś, aby dodać nową.`, { duration: 5000 }), 0);
+      return;
+    }
+    l.node.pinned = Date.now();
+  }
+  function renderPinbar() {
+    const bar = $('#pinbar'); if (!bar) return;
+    const pins = (isArch() || isFiltering()) ? [] : pinnedNodes();
+    bar.hidden = !pins.length;
+    if (!pins.length) { bar.replaceChildren(); return; }
+    const fo = focusInfo(), cur = fo ? fo.node.id : null;
+    const prev = bar.firstElementChild, sl = prev ? prev.scrollLeft : 0;
+    const strip = h('div', { class: 'pin-strip', role: 'list', 'aria-label': 'Przypięte notatki' },
+      ...pins.map((n) => {
+        const label = plain(n.text).replace(/^\[[ xX]\]\s*/, '');
+        return h('button', { class: 'pin-chip' + (n.id === cur ? ' current' : ''), type: 'button', role: 'listitem', title: label,
+          'aria-current': n.id === cur ? 'true' : null,
+          onclick: () => { if (n.id !== cur) enterNode(n.id); } },
+          icon('pin', '.95em', true), h('span', {}, label));
+      }));
+    bar.replaceChildren(strip);
+    strip.scrollLeft = sl;
+  }
+
   function renderChrome() {
     const arch = isArch(), count = state.roots.length - activeRoots().length;
     const b = $('#btnArchive');
@@ -1204,6 +1244,7 @@
       h('div', {}, h('b', {}, 'Archiwum'), ` · ${count}`),
       h('p', {}, 'Przeciągnij w prawo, aby przywrócić, w lewo, aby usunąć.'));
     $('#composer').hidden = arch;
+    renderPinbar();
     // nagłówek: w widoku wątku ← i tytuł bieżącej notatki zamiast logo
     const fo = (arch || isFiltering()) ? null : focusInfo(), h1 = $('.top h1');
     if (h1Default === null) h1Default = h1.innerHTML;
@@ -1448,6 +1489,7 @@
           depth === 0 ? n.tags.map(tagChip) : null,
           depth === 0 ? studyChip(n) : null,
           depth === 0 && n.fav ? h('span', { class: 'fav-mark', role: 'img', 'aria-label': 'Ulubione', title: 'Ulubione' }, icon('star', '1.1em', true)) : null,   // ★ w wierszu tagów, po tagach
+          n.pinned ? h('span', { class: 'pin-mark', role: 'img', 'aria-label': 'Przypięte', title: 'Przypięte' }, icon('pin', '1.05em', true)) : null,
           // licznik ukrytych podwęzłów jest tylko informacją (nie przycisk) — dotknięcie go nie blokuje przeciągania; rozwija strzałka po lewej
           !open && hasKids ? h('span', { class: 'count', title: 'Ukryte podwęzły', 'aria-label': countNodes(n.children) + ' ukrytych podwęzłów' }, '+' + countNodes(n.children)) : null,
           depth === 0 ? h('time', { datetime: n.created }, fmtDate(n.created)) : null)),
@@ -2187,14 +2229,21 @@
             } }, '☑'),
           h('span', { class: 'hint' }, '**b**  *i*  ~~s~~  ==zakreślenie==  [ ] / [x] zadanie'))),
 
-      isRoot ? h('div', { class: 'two pair' },
-        h('button', { class: 'btn fav-toggle' + (node.fav ? ' on' : ''), type: 'button', 'aria-pressed': String(!!node.fav),
+      (() => {
+        const pinBtn = h('button', { class: 'btn pin-toggle' + (node.pinned ? ' on' : ''), type: 'button', 'aria-pressed': String(!!node.pinned),
+          title: 'Skrót do tej notatki pod nagłówkiem', onclick: act((id) => togglePin(id)) },
+          icon('pin', '1.2em', !!node.pinned), node.pinned ? 'Przypięta' : 'Przypnij');
+        const favBtn = h('button', { class: 'btn fav-toggle' + (node.fav ? ' on' : ''), type: 'button', 'aria-pressed': String(!!node.fav),
           onclick: act((id) => { const l = locate(id); if (l) l.node.fav = !l.node.fav; }) },
-          icon('star', '1.2em', !!node.fav), node.fav ? 'W ulubionych' : 'Ulubione'),
-        !isStudyNode(node) ? h('select', { class: 'btn grp-select', 'aria-label': 'Grupa na ekranie głównym',
-          onchange: (e) => { const key = e.target.value; act((id) => setNodeGroup(id, key))(); } },
-          h('option', { value: 'notes', selected: groupOf(node) === 'notes' }, 'Grupa: Notatki'),
-          ...groups().filter((g) => g.key !== 'studies').map((g) => h('option', { value: g.key, selected: groupOf(node) === g.key }, 'Grupa: ' + g.name))) : null) : null,
+          icon('star', '1.2em', !!node.fav), node.fav ? 'W ulubionych' : 'Ulubione');
+        return h('div', { class: 'pin-block' },
+          isRoot ? h('div', { class: 'two pair' }, favBtn, pinBtn) : h('div', { class: 'two' }, pinBtn),
+          isRoot && !isStudyNode(node) ? h('div', { class: 'two' }, h('select', { class: 'btn grp-select', 'aria-label': 'Grupa na ekranie głównym',
+            onchange: (e) => { const key = e.target.value; act((id) => setNodeGroup(id, key))(); } },
+            h('option', { value: 'notes', selected: groupOf(node) === 'notes' }, 'Grupa: Notatki'),
+            ...groups().filter((g) => g.key !== 'studies').map((g) => h('option', { value: g.key, selected: groupOf(node) === g.key }, 'Grupa: ' + g.name)))) : null,
+          h('p', { class: 'hint' }, `Przypięte: ${pinnedNodes().length} z ${PIN_MAX}. Skrót pod nagłówkiem otwiera wątek tej notatki (także głęboko w drzewie).`));
+      })(),
 
       isRoot ? h('div', { class: 'field' },
         h('span', { class: 'lbl' }, 'Tagi'),
@@ -2310,7 +2359,7 @@
      Przenoszenie zachowuje id; kopia dostaje nowe id w całej gałęzi. Operacja jest cofana przez destructive(). */
   const MAX_DEPTH = 60;   // jak w sanitizeNodes — głębsze węzły zostałyby przy wczytaniu po cichu obcięte
   const treeHeight = (n) => 1 + n.children.reduce((m, c) => Math.max(m, treeHeight(c)), 0);
-  const cloneTree = (n) => ({ ...n, id: uid(), tags: [...n.tags], children: n.children.map(cloneTree) });
+  const cloneTree = (n) => { const { pinned, ...rest } = n; return { ...rest, id: uid(), tags: [...n.tags], children: n.children.map(cloneTree) }; };   // kopia nie jest przypięta
   const isInside = (anc, id) => !!locate(id, anc.children);
 
   // '' gdy wolno, w przeciwnym razie powód odmowy. where: 'child' (jako podwęzeł celu; destId=null → notatka główna) | 'after' (zaraz za celem)
@@ -2620,7 +2669,7 @@
       if (depth <= 1) {
         blank();
         lines.push('#'.repeat(depth + 1) + ' ' + text);
-        if (depth === 0) lines.push(`<!-- ${[exportDate(n.created), ...(n.fav ? ['★'] : []), ...(n.archived ? ['📦'] : []), ...n.tags.map((t) => '#' + t)].join(' ')} -->`);
+        if (depth === 0) lines.push(`<!-- ${[exportDate(n.created), ...(n.fav ? ['★'] : []), ...(n.pinned ? ['📌'] : []), ...(n.archived ? ['📦'] : []), ...n.tags.map((t) => '#' + t)].join(' ')} -->`);
         lines.push('');
       } else {
         lines.push('  '.repeat(depth - 2) + '- ' + text);
@@ -2675,7 +2724,7 @@
     const dm = /(\d{4})-(\d{2})-(\d{2})(?:[ T](\d{2}):(\d{2}))?/.exec(s);
     const tags = [];
     String(s).replace(TAG_RE, (m, pre, t) => { const c = cleanTag(t); if (c) tags.push(c); return m; });
-    return { created: dm ? toIso(dm[1], dm[2], dm[3], dm[4], dm[5]) : null, tags: uniq(tags), fav: /★/.test(s), archived: /📦/.test(s) };
+    return { created: dm ? toIso(dm[1], dm[2], dm[3], dm[4], dm[5]) : null, tags: uniq(tags), fav: /★/.test(s), pinned: /📌/.test(s), archived: /📦/.test(s) };
   }
 
   // Rozumie format markmap (# / ## / listy z wcięciami), zwykłe listy z wcięciami (-, *, +, 1.)
@@ -2728,6 +2777,7 @@
         const meta = parseMeta(m[1]);
         if (meta.created) last.created = meta.created;
         if (meta.fav) last.fav = true;
+        if (meta.pinned) last.pinned = Date.now();
         if (meta.archived) last.archived = true;
         last.tags = uniq([...last.tags, ...meta.tags]);
       }
@@ -3159,6 +3209,7 @@ ${nodes.map(note).join('\n')}
       if (i < 0) continue;
       const o = pool.splice(i, 1)[0];
       n.id = o.id; n.created = o.created; n.collapsed = o.collapsed; n.fav = o.fav; n.archived = o.archived;
+      if (o.pinned) n.pinned = o.pinned;
       keepNodeState(n.children, o.children);
     }
   }
@@ -3171,7 +3222,7 @@ ${nodes.map(note).join('\n')}
       const n = l.node, f = fresh[0], isRoot = !l.parent;
       keepNodeState(f.children, n.children);
       n.text = f.text.slice(0, 2000); n.children = f.children;
-      if (isRoot) { n.tags = f.tags; n.fav = f.fav; }
+      if (isRoot) { n.tags = f.tags; n.fav = f.fav; if (f.pinned) n.pinned = n.pinned || f.pinned; else delete n.pinned; }
       if (/^<!--.*\d{4}-\d{2}-\d{2}/m.test(text)) n.created = f.created;
       const extra = fresh.slice(1);               // dodatkowe nagłówki „# …” stają się kolejnymi notatkami obok
       if (extra.length) { if (l.parent) extra.forEach((x) => { x.tags = []; }); l.list.splice(l.index + 1, 0, ...extra); }
