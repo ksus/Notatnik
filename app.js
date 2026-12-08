@@ -1790,6 +1790,15 @@
       } finally { composerBusy = false; }
       return;
     }
+    const ask = /^@ai(?![\p{L}\p{N}_])[\s,:;.!?–—-]*([\s\S]*)$/iu.exec(raw.trim());   // @ai napisz listę składników… → odpowiedź AI w podglądzie
+    if (ask) {
+      const q = ask[1].trim();
+      if (!q) { toast('Wpisz polecenie po @ai, np. „@ai lista składników na bagietkę z przepisem”.', { duration: 6000 }); return; }
+      if (q.length > AI_ASK_MAX) { toast(`Polecenie jest za długie (limit ${AI_ASK_MAX} znaków).`, { duration: 5000 }); return; }
+      composerBusy = true;
+      try { if (await runAiAsk(q, state.targetId)) { input.value = ''; fitComposer(); } } finally { composerBusy = false; }
+      return;
+    }
     if (hasVerseRef(raw)) { composerBusy = true; try { raw = await expandVerses(raw); } finally { composerBusy = false; } }
     const node = addNode(state.targetId, raw);
     if (!node) return;
@@ -3761,6 +3770,49 @@ ${nodes.map(note).join('\n')}
     if (!ta.value) ta.focus();
   }
 
+  /* ================= Polecenia dla AI w polu notatki (@ai …) =================
+     „@ai napisz listę składników na bagietkę z przepisem” (albo to samo głosem: „AI, napisz…”): model wykonuje polecenie, a odpowiedź
+     (drzewo punktów) pokazuje się w podglądzie do poprawy; dopiero „Dodaj” wstawia ją do notatnika (pod wybraną notatką albo jako nową
+     notatkę główną; „Cofnij” przywraca stan). Do modelu idzie wyłącznie treść polecenia, żadna notatka. Pod notatką #poufne polecenie nie działa. */
+  const AI_ASK_MAX = 4000;
+  const aiAskPrompt = (hasTarget) => [
+    'Jesteś pomocnym asystentem w notatniku. Użytkownik wpisał polecenie. Wykonaj je po polsku (chyba że polecenie wyraźnie prosi o inny język).',
+    '',
+    'Format odpowiedzi — wyłącznie Markdown w postaci drzewa notatek, bez wstępu, zakończenia i komentarzy:',
+    hasTarget
+      ? '- Sam układ listy, bez nagłówka #: każdy punkt w osobnej linii zaczynającej się od "- ".'
+      : '- Pierwsza linia: "# Krótki tytuł" (do 8 słów), dalej punkty, każdy w osobnej linii zaczynającej się od "- ".',
+    '- Podpunkty wcinaj dwiema spacjami, maksymalnie 4 poziomy. Jedna myśl lub krok w jednej linii, krótko.',
+    '- Grupuj w sekcje z podpunktami (np. "- Składniki", "- Przepis"). Kroki procedury zapisuj jako osobne punkty, w kolejności wykonania.',
+    '- Dozwolone jest **pogrubienie** kluczowych pojęć. Bez tabel, linków, obrazów, bloków kodu i linii poziomych; znaku # używaj tylko w tytule.',
+    '- Podawaj konkretne ilości, czasy, powtórzenia i liczby, gdy są potrzebne. Jeśli czegoś nie wiesz lub nie jesteś pewien, napisz to zamiast zgadywać.',
+    '- Zwięźle: tylko to, co potrzebne do wykonania polecenia.',
+    '',
+    'POLECENIE:',
+  ].join('\n');
+  let aiAskCtrl = null;
+  async function runAiAsk(query, targetId) {
+    if (targetId && aiBlocked(targetId)) return false;
+    if (aiCfg.provider === 'gemini' && !aiCfg.gKey.trim()) { toast('Brak klucza API Gemini — wpisz go w Ustawienia → Zdjęcia i AI.', { duration: 6000 }); return false; }
+    if (aiAskCtrl) aiAskCtrl.abort();
+    const ctrl = aiAskCtrl = new AbortController();
+    const wait = (m) => toast(m, { duration: 0, action: 'Anuluj', onAction: () => ctrl.abort() });
+    wait('Pytam AI…');
+    try {
+      const input = { text: query, prompt: aiAskPrompt(!!targetId), temp: 0.5 };
+      const raw = aiCfg.provider === 'ollama' ? await askOllama(input, ctrl.signal) : await askGemini(input, ctrl.signal, wait);
+      const md = cleanAiMd(raw);
+      if (!md) throw new Error('Model zwrócił pustą odpowiedź.');
+      hideToast();
+      openVoiceDialog(md, targetId || '', targetId || null, [], false, { ai: true, command: query, mic: false });
+      return true;
+    } catch (e) {
+      if (e && e.name === 'AbortError') { if (aiAskCtrl === ctrl) toast('Anulowano.', { duration: 2000 }); return false; }
+      toast(e && e.message ? e.message : 'Nie udało się uzyskać odpowiedzi AI.', { duration: 8000 });
+      return false;
+    } finally { if (aiAskCtrl === ctrl) aiAskCtrl = null; }
+  }
+
   /* ================= Notatka głosowa =================
      Przycisk po prawej stronie pola (jak w komunikatorach): puste pole → mikrofon, wpisany tekst → „＋”.
      Dotknięcie mikrofonu zaczyna nagrywanie, ✓ kończy i wysyła dźwięk do Gemini (transkrypcja + redakcja w jednym zapytaniu).
@@ -3872,6 +3924,12 @@ ${nodes.map(note).join('\n')}
       '- "tag X", "otaguj X", "hasztag X": dopisz X do "tagi" (jedno słowo, małe litery, bez # i spacji).' + (tags.length ? ` Jeśli pasuje do istniejącego tagu z listy (${tags.join(', ')}), użyj go dokładnie w takiej postaci.` : ''),
       '- "ulubione", "oznacz gwiazdką": "ulubione" ma być true.',
       '- Nie wymyślaj tagów ani ulubionych, jeśli nie padła komenda.',
+      '',
+      'Polecenie dla AI: jeśli nagranie zaczyna się od słowa "AI" (też "ej aj", "asystent", "sztuczna inteligencja"), to NIE jest notatka do spisania, tylko prośba o wygenerowanie treści (np. "AI, napisz listę składników na bagietkę z przepisem"). Wtedy:',
+      '- ustaw "ai" na true, w "polecenie" wpisz zapis prośby (bez słowa "AI" na początku), a w "tekst" umieść ODPOWIEDŹ na tę prośbę (nie transkrypcję), po polsku, jako Markdown w formacie opisanym poniżej;',
+      '- w takiej odpowiedzi możesz pisać od siebie i podawać konkretne ilości, czasy i liczby (zasada "Niczego nie dodawaj od siebie" dotyczy tylko zwykłych notatek); jedna myśl lub krok w jednej linii; sekcje (np. "Składniki", "Przepis") jako punkty z podpunktami; jeśli czegoś nie wiesz, napisz to zamiast zgadywać;',
+      '- "tagi" zostaw puste, "ulubione" ustaw na false. Wskazanie miejsca ("dodaj do …") nadal obowiązuje.',
+      'Przy zwykłej notatce "ai" ma być false, a "polecenie" puste.',
     ];
     if (cands.length) {
       lines.push('',
@@ -3881,7 +3939,7 @@ ${nodes.map(note).join('\n')}
         '', `Format tekstu: gdy cel jest wskazany — ${fmtTarget}. Gdy cel to null — ${fmtNew}.`);
     } else lines.push('', `Format tekstu: ${targetId ? fmtTarget : fmtNew}. "cel" zawsze null.`);
     lines.push('Jeśli w nagraniu nie ma żadnej mowy, "tekst" to "# Brak mowy".', '',
-      'Zwróć WYŁĄCZNIE JSON: {"cel": numer albo null, "tekst": "zredagowany Markdown", "tagi": ["tag"], "ulubione": true lub false}.');
+      'Zwróć WYŁĄCZNIE JSON: {"cel": numer albo null, "tekst": "zredagowany Markdown", "tagi": ["tag"], "ulubione": true lub false, "ai": true lub false, "polecenie": "treść prośby do AI albo pusty tekst"}.');
     if (cands.length) lines.push('', 'Lista notatek (numer: tytuł):', ...cands.map((n, i) => `${i + 1}: ${clip(plain(n.text), 80)}`));
     return lines.join('\n');
   }
@@ -3930,7 +3988,7 @@ ${nodes.map(note).join('\n')}
       if (audio.data.length > 19 * 1048576) throw new Error('Nagranie jest za duże — nagraj krócej.');
       const raw = await askGemini({ audio, prompt: voicePrompt(targetId, cands, tags), temp: 0.2, json: true }, ctrl.signal);
       if (voice.cancelled || ctrl.signal.aborted) return;
-      let md = '', dest = targetId || '', outTags = [], fav = false, o = null;
+      let md = '', dest = targetId || '', outTags = [], fav = false, o = null, aiCmd = null;
       try { o = JSON.parse(cleanAiMd(raw)); } catch (e) { /* model nie zwrócił JSON-a — traktujemy odpowiedź jak sam tekst */ }
       if (o && typeof o === 'object' && !Array.isArray(o)) {
         md = cleanAiMd(o.tekst);
@@ -3938,9 +3996,10 @@ ${nodes.map(note).join('\n')}
         if (c) dest = c.id;
         outTags = uniq((Array.isArray(o.tagi) ? o.tagi : []).map((t) => cleanTag(String(t).replace(/^#/, ''))).filter(Boolean));
         fav = o.ulubione === true;
+        if (o.ai === true) { aiCmd = String(o.polecenie || '').trim() || 'polecenie głosowe'; outTags = []; fav = false; }   // „AI, napisz…”: odpowiedź AI zamiast transkrypcji
       } else md = cleanAiMd(raw);
       if (!md || /^#\s*Brak mowy\s*$/i.test(md)) { toast('Nie usłyszałem treści notatki — spróbuj jeszcze raz.', { duration: 5000 }); return; }
-      openVoiceDialog(md, dest, targetId, outTags, fav);
+      openVoiceDialog(md, dest, targetId, outTags, fav, aiCmd ? { ai: true, command: aiCmd } : {});
     } catch (e) {
       if (e && e.name === 'AbortError') return;
       // nagranie zostaje w pamięci, więc po błędzie sieci / przeciążeniu można ponowić bez dyktowania od nowa
@@ -3955,7 +4014,8 @@ ${nodes.map(note).join('\n')}
 
   // destId: proponowany cel (wybrana notatka albo wskazana głosem; '' = nowa notatka główna); pickedId: notatka wybrana w pasku przed nagraniem
   // Tagi i „ulubione” dotyczą notatki głównej: nowej albo (przy dopisywaniu) tej, do której wpis trafia.
-  function openVoiceDialog(md, destId, pickedId, tags0 = [], fav0 = false) {
+  // opts: { ai: odpowiedź AI na polecenie (inny tytuł i podpowiedź), command: tekst polecenia, mic: false = bez ikony mikrofonu przy wpisach }
+  function openVoiceDialog(md, destId, pickedId, tags0 = [], fav0 = false, opts = {}) {
     let dlg = document.getElementById('voiceDlg');
     if (!dlg) {
       dlg = h('dialog', { id: 'voiceDlg', class: 'sheet', 'aria-label': 'Notatka głosowa' });
@@ -3983,11 +4043,11 @@ ${nodes.map(note).join('\n')}
       const parsed = parseMarkdown(ta.value), n = countNodes(parsed);
       if (!n) return;
       dlg.close();
-      parsed.forEach((x) => { x.voice = true; });          // ikona mikrofonu przy wpisach dodanych głosem (tylko poziom najwyższy)
+      if (opts.mic !== false) parsed.forEach((x) => { x.voice = true; });   // ikona mikrofonu przy wpisach dodanych głosem (tylko poziom najwyższy)
       const dest = sel.value ? locate(sel.value) : null;   // cel mógł zniknąć w międzyczasie → wtedy nowa notatka główna
       const tags = uniq(tagIn.value.split(/[,\s]+/).map((t) => cleanTag(t.replace(/^#/, ''))).filter(Boolean)), fav = favCb.checked;
       if (!dest && isArch()) setView('main');
-      destructive(`Dodano ${n} ${n === 1 ? 'wpis' : 'wpisów'} głosem`, () => {
+      destructive(opts.ai ? `Dodano odpowiedź AI (${n} ${n === 1 ? 'wpis' : 'wpisów'})` : `Dodano ${n} ${n === 1 ? 'wpis' : 'wpisów'} głosem`, () => {
         let holders;                                       // notatki główne, na których ustawiamy tagi i gwiazdkę
         if (dest) { dest.node.collapsed = false; dest.node.children.push(...parsed); holders = [pathTo(dest.node.id)[0]]; }
         else { state.roots = [...state.roots, ...parsed]; state.targetId = null; holders = parsed; }
@@ -3997,10 +4057,11 @@ ${nodes.map(note).join('\n')}
     });
     dlg.replaceChildren(h('div', { class: 'sheet-inner' },
       h('div', { class: 'sheet-head' },
-        h('h2', {}, 'Notatka głosowa'),
+        h('h2', {}, opts.ai ? 'Odpowiedź AI' : 'Notatka głosowa'),
         h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Zamknij', onclick: () => dlg.close() }, icon('x'))),
+      opts.command ? h('p', { class: 'hint', style: 'margin-top:0' }, 'Polecenie: ', h('b', {}, opts.command)) : null,
       h('label', { class: 'voice-lbl' }, 'Dodaj do:'), sel,
-      h('p', { class: 'hint' }, 'Sprawdź i popraw tekst przed dodaniem.'),
+      h('p', { class: 'hint' }, opts.ai ? 'Sprawdź odpowiedź i popraw ją przed dodaniem — model może się mylić (liczby, ilości, fakty).' : 'Sprawdź i popraw tekst przed dodaniem.'),
       ta, info,
       h('label', { class: 'voice-lbl' }, 'Tagi notatki głównej (po przecinku):'), tagIn,
       h('label', { class: 'check', style: 'margin-top:.4rem' }, favCb, h('span', {}, 'Ulubione ★')),
