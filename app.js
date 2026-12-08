@@ -19,7 +19,7 @@
     { id: 'paper', name: 'Papier', c: ['#7a4a1d', '#d9a46b'] },
     { id: 'magenta', name: 'Magenta', c: ['#d6006f', '#ff5cae'] },
   ];
-  const DEFAULT_SETTINGS = { theme: 'system', palette: 'blue', layout: 'cards', fontSize: 17, exportStyle: 'dashes', autoNest: true, keepAwake: false, studiesCollapsed: false, notesCollapsed: false, sermonsCollapsed: false, bkSince: 0, lastExternalBackup: 0, lastFileBackup: 0, bkRemindedAt: 0, bkRemindDays: 0, shareInstant: false, voiceTarget: true, pulpitFs: 24, pulpitTheme: 'dark', pulpitGoal: 0, pulpitWpm: 120, pulpitFocus: true };
+  const DEFAULT_SETTINGS = { theme: 'system', palette: 'blue', layout: 'cards', fontSize: 17, exportStyle: 'dashes', autoNest: true, keepAwake: false, studiesCollapsed: false, notesCollapsed: false, sermonsCollapsed: false, bkSince: 0, lastExternalBackup: 0, lastFileBackup: 0, bkRemindedAt: 0, bkRemindDays: 0, shareInstant: false, voiceTarget: true, pulpitFs: 24, pulpitTheme: 'dark', pulpitGoal: 0, pulpitWpm: 120, pulpitFocus: true, clamp: true, clampWords: 15 };
   const FS_MIN = 13;
   const FS_MAX = 26;
 
@@ -291,6 +291,8 @@
     state.settings.pulpitGoal = num(state.settings.pulpitGoal, 0, 0, 240);
     state.settings.pulpitWpm = num(state.settings.pulpitWpm, 120, 60, 240);
     state.settings.pulpitFocus = state.settings.pulpitFocus !== false;
+    state.settings.clamp = state.settings.clamp !== false;   // domyślnie włączone
+    state.settings.clampWords = Math.round(num(state.settings.clampWords, 15, 5, 60));
     if (!['dark', 'light'].includes(state.settings.pulpitTheme)) state.settings.pulpitTheme = 'dark';
   }
 
@@ -1325,6 +1327,45 @@
         h('time', { datetime: n.created }, fmtDate(n.created))) : null);
   }
 
+  /* ================= Skracanie długich wpisów na liście =================
+     Wpis dłuższy niż `clampWords` słów (+ mały zapas) jest na liście ucięty do tylu słów, z „…” i linkiem „więcej”,
+     który otwiera wątek tego wpisu (tam nagłówek pokazuje pełny tekst). Tylko widok: dane, eksport i edycja bez zmian.
+     Wyłączone w archiwum (nie ma tam wątków) i w studiach 3xZ (pełne wersety). */
+  const CLAMP_SLACK = 3;   // nie ucinamy, gdyby miało zniknąć zaledwie kilka słów
+  const wordCount = (str) => { const m = String(str).match(/\S+/g); return m ? m.length : 0; };
+  // Obcina już wyrenderowany fragment (z pogrubieniami, linkami itd.) do `max` słów; true = coś ucięto.
+  function clampFrag(frag, max) {
+    const walker = document.createTreeWalker(frag, NodeFilter.SHOW_TEXT);
+    let count = 0, node;
+    while ((node = walker.nextNode())) {
+      const re = /\S+/g; let m;
+      while ((m = re.exec(node.data))) {
+        if (++count <= max) continue;
+        node.data = node.data.slice(0, m.index).replace(/[\s,;:.\-–—]+$/, '')            // bez wiszącej interpunkcji przed „…”
+          .replace(/(^|\s)[aeiouwzAEIOUWZ]$/, '$1').replace(/[\s,;:.\-–—]+$/, '');   // i bez jednoliterowego słowa (w, z, i, o…) na końcu
+        for (let cur = node; cur && cur !== frag; cur = cur.parentNode) while (cur.nextSibling) cur.nextSibling.remove();
+        return true;
+      }
+    }
+    return false;
+  }
+  function rowInline(n, text, noClamp) {
+    const frag = renderInline(text);
+    const s = state.settings;
+    if (!s.clamp || noClamp || isArch()) return frag;
+    if (wordCount(plain(text)) <= s.clampWords + CLAMP_SLACK) return frag;
+    const root = pathTo(n.id)[0];
+    if (root && isStudyNode(root)) return frag;
+    if (!clampFrag(frag, s.clampWords)) return frag;
+    frag.append('…', h('button', {
+      class: 'more-link', type: 'button', title: 'Pokaż całą notatkę (otwiera wątek)', 'aria-label': 'Więcej — otwórz wątek: ' + plain(text).slice(0, 40),
+      // jak ikonka ↗ przy linkach: nie otwieraj edycji i nie zaczynaj gestu przeciągania
+      onpointerdown: (e) => e.stopPropagation(), onkeydown: (e) => e.stopPropagation(),
+      onclick: (e) => { e.stopPropagation(); if (Date.now() < noClickUntil) return; enterFromRow(n, true); },
+    }, 'więcej'));
+    return frag;
+  }
+
   function buildRow(n, depth, ghost, open) {
     const hasKids = n.children.length > 0;
     const canDrag = depth === 0 && !isArch() && activeRoots().length > 1 && !isFiltering(); // zmiana kolejności tylko notatek głównych, nie podczas filtrowania i nie w archiwum
@@ -1358,7 +1399,7 @@
               onkeydown: (e) => e.stopPropagation(),
               onclick: (e) => { e.stopPropagation(); toggleTask(n.id); },
             }) : null,
-            renderInline(task ? task.rest : n.text),
+            rowInline(n, task ? task.rest : n.text, !!sm),
             n.voice ? h('span', { class: 'voice-mark', role: 'img', 'aria-label': 'Dodane głosem', title: 'Dodane głosem' }, icon('mic', '.9em')) : null);   // ikona mikrofonu na końcu tekstu
         })(),
         h('span', { class: 'meta' },
@@ -5253,6 +5294,10 @@ ${nodes.map(note).join('\n')}
       range.value = String(s.fontSize); fsVal.textContent = s.fontSize + ' px';
       applySettings(); saveSettings();
     };
+    const cwVal = h('span', { class: 'val' }, s.clampWords + ' słów');
+    const cwRange = h('input', { type: 'range', min: '5', max: '60', step: '1', value: String(s.clampWords), disabled: !s.clamp, 'aria-label': 'Liczba słów widocznych na liście',
+      oninput: (e) => { s.clampWords = +e.target.value; cwVal.textContent = s.clampWords + ' słów'; saveSettings(); },
+      onchange: () => render() });
     const iosHint = /iphone|ipad|ipod/i.test(navigator.userAgent) && !navigator.standalone;
     const check = (label, on, onchange, disabled) => h('label', { class: 'check' },
       h('input', { type: 'checkbox', checked: on ? '' : null, disabled: !!disabled, onchange }), h('span', {}, label));
@@ -5302,6 +5347,13 @@ ${nodes.map(note).join('\n')}
             return h('div', { class: 'palettes', role: 'radiogroup', 'aria-label': 'Kolorystyka' }, ...btns);
           })(),
           h('p', { class: 'hint' }, 'Działa razem z motywem jasnym / ciemnym — każda kolorystyka ma obie wersje.')),
+        h('div', { class: 'section' },
+          h('h3', {}, 'Długie notatki'),
+          check('Skracaj długie wpisy na liście (… więcej)', s.clamp,
+            (e) => { s.clamp = e.target.checked; cwRange.disabled = !s.clamp; saveSettings(); render(); }),
+          h('h3', { class: 'with-val', style: 'margin-top:.7rem' }, h('span', {}, 'Pokazuj pierwsze słowa'), cwVal),
+          cwRange,
+          h('p', { class: 'hint' }, 'Dłuższy wpis jest na liście ucięty do tylu słów, a link „więcej” otwiera jego wątek z pełnym tekstem. Dotknięcie samego tekstu nadal otwiera edycję. Zmienia tylko wygląd — treść notatek, eksport i kopie bez zmian.')),
         h('div', { class: 'section' },
           h('h3', { class: 'with-val' }, h('span', {}, 'Rozmiar czcionki'), fsVal),
           h('div', { class: 'range-row' },
