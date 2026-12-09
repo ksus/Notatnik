@@ -2832,9 +2832,9 @@ h1{font-size:1.9rem;line-height:1.25;margin:0 0 .35rem;letter-spacing:-.01em}
 h2{font-size:1.3rem;line-height:1.3;margin:1.8rem 0 .5rem;padding-bottom:.25rem;border-bottom:1px solid var(--line)}
 .meta{display:flex;flex-wrap:wrap;gap:.4rem .6rem;align-items:center;margin:0 0 1rem;color:var(--muted);font-size:.85rem}
 .tag{background:var(--chip);color:var(--accent);padding:.05rem .55rem;border-radius:999px;font-weight:600}
-ul{margin:.3rem 0;padding-left:1.4rem}
+ul{margin:.3rem 0;padding-left:1.5rem;font-size:1.2rem;line-height:1.55}
 ul ul{margin:.15rem 0}
-li{margin:.2rem 0}
+li{margin:.3rem 0}
 li.task{list-style:none;margin-left:-1.4rem;padding-left:0}
 mark{background:var(--mark);color:inherit;padding:0 .15em;border-radius:3px}
 a{color:var(--accent);overflow-wrap:anywhere}
@@ -2843,7 +2843,7 @@ del{opacity:.7}
 .cb.on{background:var(--accent);border-color:var(--accent);opacity:1}
 .cb.on::after{content:"";position:absolute;left:.27em;top:.03em;width:.26em;height:.52em;border:solid #fff;border-width:0 .15em .15em 0;transform:rotate(45deg)}
 footer{margin-top:3rem;padding-top:1rem;border-top:1px solid var(--line);color:var(--muted);font-size:.8rem}
-@media print{:root{--bg:#fff;--fg:#000;--muted:#555;--line:#ccc;--accent:#1d5a48;--chip:#eee;--mark:#fff0a0}body{font-size:12pt}main{max-width:none;padding:0}section.note{break-inside:auto}h1,h2{break-after:avoid}li{break-inside:avoid}}
+@media print{:root{--bg:#fff;--fg:#000;--muted:#555;--line:#ccc;--accent:#1d5a48;--chip:#eee;--mark:#fff0a0}body{font-size:12pt}ul{font-size:inherit}main{max-width:none;padding:0}section.note{break-inside:auto}h1,h2{break-after:avoid}li{break-inside:avoid}}
 `;
 
   function buildDocHtml(nodes, title) {
