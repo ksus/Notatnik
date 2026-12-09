@@ -2022,7 +2022,7 @@
 
   /* ----- podpowiedzi namiarów (pasek nad polem pisania): @R… → księga → rozdział → werset ----- */
   const BOOK_RE = '((?:[1-3]\\s?)?[\\p{L}]+\\.?)';
-  let vSugEl = null, vSugItems = [];
+  let vSugEl = null, vSugItems = [], aiSugItems = [];
   const vWide = () => matchMedia('(min-width: 700px) and (hover: hover)').matches;
 
   function vSugContext(input) {
@@ -2069,19 +2069,31 @@
     return null;
   }
 
+  // Podpowiedź poleceń AI: samo „@”, „@a”, „@ai” lub „@ai+” na początku pola (przed kursorem) → chipy „@ai” (szybki) i „@ai+” (zaawansowany)
+  const AI_SUG = [{ label: '@ai', small: 'szybki', insert: '@ai ' }, { label: '@ai+', small: 'zaawansowany', insert: '@ai+ ' }];
+  const aiSugFor = (input) => (/^@(?:a|ai\+?)?$/i.test(input.value.slice(0, input.selectionStart)) ? AI_SUG : []);
+  function aiSugApply(it) {
+    const input = $('#cInput');
+    input.setRangeText(it.insert, 0, input.selectionStart, 'end');   // zastępuje wpisany początek („@a”) i dodaje spację
+    fitComposer(); input.focus(); vSugUpdate();
+  }
+
   function vSugUpdate() {
     const input = $('#cInput'); if (!vSugEl) return;
-    const ctx = vSugContext(input);
-    if (!ctx) { vSugItems = []; vSugEl.hidden = true; return; }
-    if (!bibleData) { ensureBible().then(vSugUpdate).catch(() => {}); return; }
-    const r = vSugCompute(ctx.tail);
-    if (!r || !r.items.length) { vSugItems = []; vSugEl.hidden = true; return; }
-    vSugItems = r.items.map((it) => ({ ...it, at: ctx.at, end: input.selectionStart }));
+    const ai = aiSugFor(input), ctx = vSugContext(input);
+    aiSugItems = ai;
+    if (!ctx && !ai.length) { vSugItems = []; vSugEl.hidden = true; return; }
+    if (ctx && !bibleData) { ensureBible().then(vSugUpdate).catch(() => {}); if (!ai.length) return; }
+    const r = ctx && bibleData ? vSugCompute(ctx.tail) : null;
+    if ((!r || !r.items.length) && !ai.length) { vSugItems = []; vSugEl.hidden = true; return; }
+    vSugItems = r && r.items.length ? r.items.map((it) => ({ ...it, at: ctx.at, end: input.selectionStart })) : [];
     const kids = [];
-    if (r.preview && vWide()) kids.push(h('div', { class: 'vpreview' }, r.preview));
-    const pickBtn = r.pick ? h('button', { class: 'chip suggest vpick', type: 'button', title: 'Wybierz wersety z całego rozdziału (z kontekstem)', 'aria-label': 'Wybierz wersety z rozdziału',
+    if (r && r.preview && vWide() && vSugItems.length) kids.push(h('div', { class: 'vpreview' }, r.preview));
+    const pickBtn = r && r.pick && vSugItems.length ? h('button', { class: 'chip suggest vpick', type: 'button', title: 'Wybierz wersety z całego rozdziału (z kontekstem)', 'aria-label': 'Wybierz wersety z rozdziału',
       onmousedown: (e) => e.preventDefault(), onclick: () => vPickOpen(r.pick) }, icon('book', '1em'), ' Rozdział') : null;
-    kids.push(h('div', { class: 'vrow' }, pickBtn, vSugItems.map((it) => h('button', { class: 'chip suggest', type: 'button',
+    const aiBtns = ai.map((it) => h('button', { class: 'chip suggest vpick', type: 'button', title: it.small === 'szybki' ? 'Polecenie dla AI — model szybki' : 'Polecenie dla AI — model zaawansowany',
+      onmousedown: (e) => e.preventDefault(), onclick: () => aiSugApply(it) }, it.label, h('small', {}, ' ' + it.small)));
+    kids.push(h('div', { class: 'vrow' }, aiBtns, pickBtn, vSugItems.map((it) => h('button', { class: 'chip suggest', type: 'button',
       onmousedown: (e) => e.preventDefault(), onclick: () => vSugApply(it) }, it.label, it.small ? h('small', {}, ' ' + it.small) : null))));
     vSugEl.replaceChildren(...kids);
     vSugEl.hidden = false;
@@ -2109,7 +2121,9 @@
 
   // Tab na komputerze przyjmuje pierwszą podpowiedź; zwraca true, gdy obsłużył
   function vSugTab() {
-    if (!vSugItems.length || vSugEl.hidden) return false;
+    if (vSugEl.hidden) return false;
+    if (aiSugItems.length) { aiSugApply(aiSugItems[0]); return true; }   // „@a” + Tab → „@ai ”
+    if (!vSugItems.length) return false;
     vSugApply(vSugItems[0]); return true;
   }
 
