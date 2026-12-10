@@ -61,6 +61,7 @@
   const ICONS = {
     lock: '<rect width="14" height="10" x="5" y="11" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>',
     title: '<path d="M5 6h14M12 6v13M9 19h6"/>',
+    sparkle: '<path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z"/><path d="M19 16v4M17 18h4"/>',
     plus: '<path d="M12 5v14M5 12h14"/>',
     mic: '<path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><path d="M12 19v3"/>',
     check: '<path d="m5 12 5 5 9-10"/>',
@@ -2252,9 +2253,23 @@
             } }, '☑'),
           h('span', { class: 'hint' }, '**b**  *i*  ~~s~~  ==zakreślenie==  [ ] / [x] zadanie'))),
 
+      // 1) otwieranie i dodawanie
+      h('div', { class: 'field' },
+        h('span', { class: 'lbl' }, 'Otwórz i dodaj'),
+        isArch() ? null : h('div', { class: 'two pair' },
+          h('button', { class: 'btn', type: 'button', onclick: () => { const id = sheetCtx.id; commitSheet(); $('#sheet').close(); setTarget(id); } }, icon('plus'), 'Podwęzeł'),
+          h('button', { class: 'btn', type: 'button', onclick: () => { const p = parent ? parent.id : null; commitSheet(); $('#sheet').close(); setTarget(p); } }, icon('plus'), 'Obok')),
+        h('div', { class: 'two pair', style: isArch() ? '' : 'margin-top:.5rem' },
+          isArch() ? null : h('button', { class: 'btn', type: 'button', onclick: () => { const id = sheetCtx.id; commitSheet(); $('#sheet').close(); const l = locate(id); if (l) enterFromRow(l.node, true); } },
+            icon('chev'), 'Wątek'),
+          h('button', { class: 'btn', type: 'button', title: `Tryb kazalnicy (ok. ${pulpitMinutes(node)} min)`, onclick: () => { const id = sheetCtx.id; commitSheet(); $('#sheet').close(); openPulpit(id); } },
+            icon('pulpit'), 'Kazalnica'))),
+
+      // 2) organizacja: ulubione, przypięcie, grupa, tagi
+      h('span', { class: 'lbl' }, 'Organizacja'),
       (() => {
         const pinBtn = h('button', { class: 'btn pin-toggle' + (node.pinned ? ' on' : ''), type: 'button', 'aria-pressed': String(!!node.pinned),
-          title: 'Skrót do tej notatki pod nagłówkiem', onclick: act((id) => togglePin(id)) },
+          title: `Skrót do tej notatki pod nagłówkiem — otwiera jej wątek, także głęboko w drzewie (przypięte: ${pinnedNodes().length} z ${PIN_MAX})`, onclick: act((id) => togglePin(id)) },
           icon('pin', '1.2em', !!node.pinned), node.pinned ? 'Przypięta' : 'Przypnij');
         const favBtn = h('button', { class: 'btn fav-toggle' + (node.fav ? ' on' : ''), type: 'button', 'aria-pressed': String(!!node.fav),
           onclick: act((id) => { const l = locate(id); if (l) l.node.fav = !l.node.fav; }) },
@@ -2264,8 +2279,7 @@
           isRoot && !isStudyNode(node) ? h('div', { class: 'two' }, h('select', { class: 'btn grp-select', 'aria-label': 'Grupa na ekranie głównym',
             onchange: (e) => { const key = e.target.value; act((id) => setNodeGroup(id, key))(); } },
             h('option', { value: 'notes', selected: groupOf(node) === 'notes' }, 'Grupa: Notatki'),
-            ...groups().filter((g) => g.key !== 'studies').map((g) => h('option', { value: g.key, selected: groupOf(node) === g.key }, 'Grupa: ' + g.name)))) : null,
-          h('p', { class: 'hint' }, `Przypięte: ${pinnedNodes().length} z ${PIN_MAX}. Skrót pod nagłówkiem otwiera wątek tej notatki (także głęboko w drzewie).`));
+            ...groups().filter((g) => g.key !== 'studies').map((g) => h('option', { value: g.key, selected: groupOf(node) === g.key }, 'Grupa: ' + g.name)))) : null);
       })(),
 
       isRoot ? h('div', { class: 'field' },
@@ -2279,29 +2293,7 @@
 
       isRoot ? h('p', { class: 'when' }, 'Utworzono: ', h('time', { datetime: node.created }, fmtDate(node.created))) : null,
 
-      // najczęstsze akcje: dodawanie, wątek, kazalnica
-      isArch() ? null : h('div', { class: 'two pair' },
-        h('button', { class: 'btn', type: 'button', onclick: () => { const id = sheetCtx.id; commitSheet(); $('#sheet').close(); setTarget(id); } }, icon('plus'), 'Podwęzeł'),
-        h('button', { class: 'btn', type: 'button', onclick: () => { const p = parent ? parent.id : null; commitSheet(); $('#sheet').close(); setTarget(p); } }, icon('plus'), 'Obok')),
-      h('div', { class: 'two pair', style: isArch() ? '' : 'margin-top:.5rem' },
-        isArch() ? null : h('button', { class: 'btn', type: 'button', onclick: () => { const id = sheetCtx.id; commitSheet(); $('#sheet').close(); const l = locate(id); if (l) enterFromRow(l.node, true); } },
-          icon('chev'), 'Wątek'),
-        h('button', { class: 'btn', type: 'button', title: `Tryb kazalnicy (ok. ${pulpitMinutes(node)} min)`, onclick: () => { const id = sheetCtx.id; commitSheet(); $('#sheet').close(); openPulpit(id); } },
-          icon('pulpit'), 'Kazalnica')),
-      h('div', { class: 'two pair', style: 'margin-top:.5rem' },
-        h('button', { class: 'btn', type: 'button', dataset: { ai: '1' }, title: 'Korekta literówek i błędów w tej notatce i jej gałęziach (AI)', onclick: () => { const id = sheetCtx.id; commitSheet(); $('#sheet').close(); openProofDialog(id); } },
-          icon('check'), 'Sprawdź tekst'),
-        h('button', { class: 'btn', type: 'button', dataset: { ai: '1' }, title: 'Wygładzanie stylu zdań bez zmiany treści (AI)', onclick: () => { const id = sheetCtx.id; commitSheet(); $('#sheet').close(); openStyleDialog(id); } },
-          icon('pen'), 'Wygładź styl')),
-      (isArch() || (isRoot && isStudyNode(node))) ? null : h('div', { class: 'pair', style: 'margin-top:.5rem' },
-        h('button', { class: 'btn', type: 'button', dataset: { ai: '1' }, style: 'width:100%', title: 'Krótki tytuł zajmie miejsce notatki, a pełna treść trafi do podwęzła (AI)',
-          onclick: () => { const id = sheetCtx.id; commitSheet(); $('#sheet').close(); createTitleAi(id); } },
-        icon('title'), 'Utwórz tytuł (AI)')),
-      h('p', { id: 'sConfHint', class: 'hint conf-hint', hidden: true }, icon('lock', '1em'), ' Tag #poufne: akcje AI (korekta, styl, tytuł, uzupełnianie studium) są dla tej notatki wyłączone.'),
-      (isRoot && isStudyNode(node) && studyInfo(node)) ? h('div', { class: 'two pair', style: 'margin-top:.5rem' },
-        h('button', { class: 'btn', type: 'button', dataset: { ai: '1' }, title: 'Wstępnie uzupełnij Zobacz i Zrozum na podstawie tekstu (AI)', onclick: () => { const id = sheetCtx.id; commitSheet(); $('#sheet').close(); openStudyFillDialog(id); } }, icon('book'), 'Uzupełnij (AI)'),
-        h('button', { class: 'btn', type: 'button', title: 'Usuń znaczniki 🤖 ze szkiców AI w tym studium', disabled: !countAiDrafts(node), onclick: () => approveAiDrafts(sheetCtx.id) }, icon('check'), 'Zatwierdź 🤖')) : null,
-
+      // 3) struktura
       h('div', { class: 'field' },
         h('span', { class: 'lbl' }, 'Struktura'),
         h('div', { class: 'grid4' },
@@ -2312,6 +2304,29 @@
         isArch() ? null : h('div', { class: 'two pair', style: 'margin-top:.5rem' },
           h('button', { class: 'btn', type: 'button', onclick: () => { commitSheet(); openMovePicker(sheetCtx.id, false); } }, icon('move'), 'Przenieś…'),
           h('button', { class: 'btn', type: 'button', onclick: () => { commitSheet(); openMovePicker(sheetCtx.id, true); } }, icon('copy'), 'Kopiuj…'))),
+
+      // 4) wszystkie akcje AI w jednej siatce (wyłączane znacznikiem #poufne przez data-ai)
+      (() => {
+        const aiBtn = (ico, label, title, fn) => h('button', { class: 'btn', type: 'button', dataset: { ai: '1' }, title,
+          onclick: () => { const id = sheetCtx.id; commitSheet(); $('#sheet').close(); fn(id); } }, icon(ico), label);
+        const study = isRoot && isStudyNode(node);
+        return h('div', { class: 'field' },
+          h('span', { class: 'lbl' }, 'AI'),
+          h('div', { class: 'two pair' },
+            // „Zapytaj AI”: ta notatka staje się celem, a w polu pisania ląduje „@ai ” — kontekst notatki idzie do modelu (Ustawienia → @ai)
+            isArch() ? null : aiBtn('sparkle', 'Zapytaj AI', 'Wpisz polecenie dla AI w kontekście tej notatki (@ai)', (id) => {
+              setTarget(id);
+              const inp = $('#cInput');
+              if (!inp.value.trim()) { inp.value = '@ai '; fitComposer(); }
+              inp.focus(); inp.setSelectionRange(inp.value.length, inp.value.length);
+            }),
+            (isArch() || study) ? null : aiBtn('title', 'Utwórz tytuł', 'Krótki tytuł zajmie miejsce notatki, a pełna treść trafi do podwęzła (AI)', createTitleAi),
+            aiBtn('check', 'Sprawdź tekst', 'Korekta literówek i błędów w tej notatce i jej gałęziach (AI)', openProofDialog),
+            aiBtn('pen', 'Wygładź styl', 'Wygładzanie stylu zdań bez zmiany treści (AI)', openStyleDialog),
+            (study && studyInfo(node)) ? aiBtn('book', 'Uzupełnij', 'Wstępnie uzupełnij Zobacz i Zrozum na podstawie tekstu (AI)', openStudyFillDialog) : null,
+            (study && studyInfo(node)) ? h('button', { class: 'btn', type: 'button', title: 'Usuń znaczniki 🤖 ze szkiców AI w tym studium', disabled: !countAiDrafts(node), onclick: () => approveAiDrafts(sheetCtx.id) }, icon('check'), 'Zatwierdź 🤖') : null),
+          h('p', { id: 'sConfHint', class: 'hint conf-hint', hidden: true }, icon('lock', '1em'), ' Tag #poufne: akcje AI (zapytanie, korekta, styl, tytuł, uzupełnianie studium) są dla tej notatki wyłączone.'));
+      })(),
 
       // rzadziej używane: archiwum i eksport — zwinięte (stan pamiętany do odświeżenia strony)
       h('details', { class: 'sheet-more', open: sheetMore, ontoggle: (e) => { sheetMore = e.target.open; } },
