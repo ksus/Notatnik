@@ -18,6 +18,8 @@
     { id: 'graphite', name: 'Grafit', c: ['#3a4048', '#c4c9d0'] },
     { id: 'paper', name: 'Papier', c: ['#7a4a1d', '#d9a46b'] },
     { id: 'magenta', name: 'Magenta', c: ['#d6006f', '#ff5cae'] },
+    { id: 'ocean', name: 'Morze', c: ['#0b7285', '#5fd0e0'] },
+    { id: 'coral', name: 'Koral', c: ['#c4452d', '#ff9378'] },
   ];
   const DEFAULT_SETTINGS = { theme: 'system', palette: 'blue', layout: 'cards', fontSize: 17, exportStyle: 'dashes', autoNest: true, keepAwake: false, studiesCollapsed: false, notesCollapsed: false, sermonsCollapsed: false, bkSince: 0, lastExternalBackup: 0, lastFileBackup: 0, bkRemindedAt: 0, bkRemindDays: 0, shareInstant: false, voiceTarget: true, pulpitFs: 24, pulpitTheme: 'dark', pulpitGoal: 0, pulpitWpm: 120, pulpitFocus: true, clamp: true, clampWords: 15 };
   const FS_MIN = 13;
@@ -3164,9 +3166,9 @@ ${nodes.map(note).join('\n')}
 
   async function openMapView() {
     if (mapView) return;
-    const fo = focusActive();                       // w widoku wątku pokazujemy tylko bieżącą gałąź
-    const nodes = fo ? [fo.node] : activeRoots();
-    if (!nodes.length) { toast('Nie ma jeszcze czego pokazać.'); return; }
+    const fo = focusActive();                       // podgląd tylko dla bieżącej gałęzi (widok wątku)
+    if (!fo) { toast('Podgląd mapy jest dostępny po wejściu w notatkę.'); return; }
+    const nodes = [fo.node];
     const tree = toMarkmapTree(nodes, '');
     const NS = 'http://www.w3.org/2000/svg';
     const svg = document.createElementNS(NS, 'svg');
@@ -3217,10 +3219,10 @@ ${nodes.map(note).join('\n')}
 
   function openDocView() {
     if (docView) return;
-    const fo = focusActive();                       // w widoku wątku pokazujemy tylko bieżącą gałąź
-    const nodes = fo ? [fo.node] : activeRoots();
-    if (!nodes.length) { toast('Nie ma jeszcze czego pokazać.'); return; }
-    const title = fo ? fo.node.text : '';
+    const fo = focusActive();                       // podgląd tylko dla bieżącej gałęzi (widok wątku)
+    if (!fo) { toast('Podgląd HTML jest dostępny po wejściu w notatkę.'); return; }
+    const nodes = [fo.node];
+    const title = fo.node.text;
     // kolory według motywu aplikacji (a nie systemu): dopisujemy zmienne po stylach dokumentu
     const dark = document.documentElement.dataset.theme === 'dark';
     const vars = dark
@@ -5471,8 +5473,8 @@ ${nodes.map(note).join('\n')}
       item('upload', 'Wklej ze schowka (.md)', pasteFromClipboard),
       item('camera', 'Notatka ze zdjęcia', openPhotoDialog),
       item('file', 'Notatka z tekstu (AI)', openTextDialog),
-      item('map', 'Podgląd mapy myśli', openMapView),
-      item('file', 'Podgląd HTML', openDocView),
+      // podglądy mapy i HTML mają sens tylko dla jednej notatki (widok wątku) — na liście wszystkich notatek ich nie ma
+      ...(focusActive() ? [item('map', 'Podgląd mapy myśli', openMapView), item('file', 'Podgląd HTML', openDocView)] : []),
       item('tag', 'Tagi i grupy', openTagsDialog),
       item('trash', 'Usunięte' + (state.trash.length ? ` (${state.trash.length})` : ''), openTrash),
       h('hr', {}),
