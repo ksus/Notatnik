@@ -1297,6 +1297,7 @@
     toast('Ta notatka ma tag #poufne — akcje AI są dla niej wyłączone.', { duration: 5000 });
     return true;
   }
+  const scrollMemo = new Map();   // id wątku ('' = lista wszystkich notatek) → ostatnie przewinięcie listy
   function setFocus(id, anim) {
     // wyjście z notatki otwartej z wyników wyszukiwania → powrót do tych wyników (to samo zapytanie, tagi i przewinięcie)
     const rs = state.returnSearch;
@@ -1310,10 +1311,14 @@
       state.filter = { open: true, q: back.q, tag: back.tag, fav: back.fav };
       $('#fInput').value = back.q;
     }
+    // zapamiętujemy przewinięcie poziomu, który opuszczamy; przy wyjściu („wstecz”) wracamy do miejsca, w którym skończyliśmy
+    if (!isFiltering() && !isArch()) scrollMemo.set(state.focusId || '', $('#main').scrollTop);
+    const restore = anim === 'nav-back' && !back ? (scrollMemo.get(id || '') || 0) : 0;
     state.focusId = id; state.targetId = id;
     $('#main').scrollTop = 0;
     render();
     if (back) $('#main').scrollTop = back.scroll;
+    else if (restore) $('#main').scrollTop = restore;
     const t = $('#tree');
     if (anim) { t.classList.remove('nav-fwd', 'nav-back'); void t.offsetWidth; t.classList.add(anim); }
   }
