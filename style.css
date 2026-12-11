@@ -265,6 +265,10 @@ dialog.sheet::backdrop { background: rgba(10, 12, 16, .5); }
 .sheet-inner { max-height: 90dvh; overflow-y: auto; padding: .9rem 1rem calc(1rem + env(safe-area-inset-bottom)); }
 .sheet-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: .6rem; }
 .sheet-head h2 { margin: 0; font-size: 1.1rem; }
+/* okno notatki: pasek z „Zapisz” przyklejony u góry podczas przewijania */
+#sheet .sheet-head { position: sticky; top: 0; z-index: 2; background: var(--surface); margin: -.9rem -1rem .5rem; padding: .6rem 1rem .5rem; }
+.head-actions { display: flex; align-items: center; gap: .4rem; }
+.head-actions .btn.small { min-height: 2.4rem; padding: 0 1rem; }
 .field { display: block; margin: .8rem 0; }
 .lbl { display: block; font-size: .78rem; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; margin-bottom: .35rem; }
 .field input[type="text"], .field input[type="password"], .tag-add input {

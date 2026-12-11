@@ -2140,12 +2140,12 @@
   }
 
   /* ================= Arkusz notatki ================= */
-  let sheetCtx = null; // { id, tags[] }
+  let sheetCtx = null; // { id, tags[] (szkic), baseText, baseTags (stan z chwili otwarcia), draftText/draftTag (szkic zachowany przy odświeżeniu okna) }
   let sheetMore = false; // czy zwinięta grupa „Więcej” w oknie notatki jest otwarta
 
   function openNodeSheet(id) {
     const loc = locate(id); if (!loc) return;
-    sheetCtx = { id, tags: [...loc.node.tags] };
+    sheetCtx = { id, tags: [...loc.node.tags], baseText: loc.node.text, baseTags: [...loc.node.tags] };
     renderNodeSheet();
     $('#sheet').showModal();
     fitSheetText();
@@ -2177,6 +2177,24 @@
     saveNotes();
   }
 
+  // Treść i tagi w oknie notatki to szkic: trafiają do notatki dopiero po „Zapisz” (albo gdy akcja dotyczy bieżącej treści: AI, eksport, przeniesienie).
+  // Zamknięcie okna (✕, Esc, tło) bez zapisu odrzuca zmiany — po pytaniu, jeśli coś zmieniono.
+  const tagsKey = (a) => [...a].sort().join('\u0001');
+  function sheetDirty() {
+    if (!sheetCtx) return false;
+    const txt = $('#sText'), tagIn = $('#sTag');
+    return !!((txt && txt.value !== sheetCtx.baseText) || tagsKey(sheetCtx.tags) !== tagsKey(sheetCtx.baseTags) || (tagIn && tagIn.value.trim()));
+  }
+  function saveSheet() { if (!sheetCtx) return; commitSheet(); $('#sheet').close(); }
+  async function requestCloseSheet() {
+    if (!sheetDirty()) { $('#sheet').close(); return; }
+    const ans = await ask({ title: 'Zapisać zmiany?', message: 'Treść lub tagi notatki zostały zmienione.',
+      actions: [{ value: 'save', label: 'Zapisz', kind: 'primary' }, { value: 'drop', label: 'Odrzuć zmiany', kind: 'danger' }, { value: '', label: 'Wróć do edycji' }] });
+    if (!sheetCtx) return;
+    if (ans === 'save') saveSheet();
+    else if (ans === 'drop') { sheetCtx = null; $('#sheet').close(); }
+  }
+
   // przyciski AI w oknie notatki są wyłączone, gdy notatka jest poufna (tag z listy w oknie albo tag notatki głównej)
   function syncAiButtons() {
     const l = sheetCtx && locate(sheetCtx.id); if (!l) return;
@@ -2205,7 +2223,10 @@
     const loc = locate(sheetCtx.id); if (!loc) { dlg.close(); return; }
     const { node, index, list, parent, depth } = loc;
     const isRoot = depth === 0; // tagi i data tylko dla węzłów głównych
-    const act = (fn) => () => { commitSheet(); fn(sheetCtx.id); saveNotes(); render(); renderNodeSheet(); };
+    const act = (fn) => () => {   // akcje na strukturze/przypięciu nie zapisują szkicu treści — jest zachowany przy odświeżeniu okna
+      sheetCtx.draftText = $('#sText') ? $('#sText').value : undefined; sheetCtx.draftTag = $('#sTag') ? $('#sTag').value : '';
+      fn(sheetCtx.id); saveNotes(); render(); renderNodeSheet();
+    };
     const tool = (ic, label, ok, fn) =>
       h('button', { class: 'tool', type: 'button', disabled: !ok, onclick: act(fn) }, icon(ic), h('span', {}, label));
 
@@ -2231,13 +2252,15 @@
     dlg.replaceChildren(h('div', { class: 'sheet-inner' },
       h('div', { class: 'sheet-head' },
         h('h2', {}, 'Notatka'),
-        h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Zamknij', onclick: () => dlg.close() }, icon('x'))),
+        h('div', { class: 'head-actions' },
+          h('button', { class: 'btn primary small', type: 'button', onclick: saveSheet }, 'Zapisz'),
+          h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Zamknij bez zapisu', title: 'Zamknij (zmiany nie zostaną zapisane)', onclick: requestCloseSheet }, icon('x')))),
 
       h('div', { class: 'field' },
         h('label', { class: 'lbl', for: 'sText' }, 'Treść'),
         h('textarea', { id: 'sText', rows: '3', maxlength: '500', autocomplete: 'off', enterkeyhint: 'done', spellcheck: 'true',
           oninput: fitSheetText,
-          onkeydown: (e) => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); dlg.close(); } } }, node.text),
+          onkeydown: (e) => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); saveSheet(); } } }, sheetCtx.draftText ?? node.text),
         h('div', { class: 'fmtbar', role: 'group', 'aria-label': 'Formatowanie' },
           fmtBtn('B', 'Pogrubienie **tekst**', '**', 'fmt-b'),
           fmtBtn('I', 'Kursywa *tekst*', '*', 'fmt-i'),
@@ -2253,19 +2276,7 @@
             } }, '☑'),
           h('span', { class: 'hint' }, '**b**  *i*  ~~s~~  ==zakreślenie==  [ ] / [x] zadanie'))),
 
-      // 1) otwieranie i dodawanie
-      h('div', { class: 'field' },
-        h('span', { class: 'lbl' }, 'Otwórz i dodaj'),
-        isArch() ? null : h('div', { class: 'two pair' },
-          h('button', { class: 'btn', type: 'button', onclick: () => { const id = sheetCtx.id; commitSheet(); $('#sheet').close(); setTarget(id); } }, icon('plus'), 'Podwęzeł'),
-          h('button', { class: 'btn', type: 'button', onclick: () => { const p = parent ? parent.id : null; commitSheet(); $('#sheet').close(); setTarget(p); } }, icon('plus'), 'Obok')),
-        h('div', { class: 'two pair', style: isArch() ? '' : 'margin-top:.5rem' },
-          isArch() ? null : h('button', { class: 'btn', type: 'button', onclick: () => { const id = sheetCtx.id; commitSheet(); $('#sheet').close(); const l = locate(id); if (l) enterFromRow(l.node, true); } },
-            icon('chev'), 'Wątek'),
-          h('button', { class: 'btn', type: 'button', title: `Tryb kazalnicy (ok. ${pulpitMinutes(node)} min)`, onclick: () => { const id = sheetCtx.id; commitSheet(); $('#sheet').close(); openPulpit(id); } },
-            icon('pulpit'), 'Kazalnica'))),
-
-      // 2) organizacja: ulubione, przypięcie, grupa, tagi
+      // organizacja: ulubione, przypięcie, grupa, tagi
       h('span', { class: 'lbl' }, 'Organizacja'),
       (() => {
         const pinBtn = h('button', { class: 'btn pin-toggle' + (node.pinned ? ' on' : ''), type: 'button', 'aria-pressed': String(!!node.pinned),
@@ -2302,8 +2313,8 @@
           tool('indent', 'Wcięcie', siblingIndex(loc, -1) >= 0, indentNode),
           tool('outdent', 'Wysuń', canOutdent(loc), outdentNode)),
         isArch() ? null : h('div', { class: 'two pair', style: 'margin-top:.5rem' },
-          h('button', { class: 'btn', type: 'button', onclick: () => { commitSheet(); openMovePicker(sheetCtx.id, false); } }, icon('move'), 'Przenieś…'),
-          h('button', { class: 'btn', type: 'button', onclick: () => { commitSheet(); openMovePicker(sheetCtx.id, true); } }, icon('copy'), 'Kopiuj…'))),
+          h('button', { class: 'btn', type: 'button', onclick: () => openMovePicker(sheetCtx.id, false) }, icon('move'), 'Przenieś…'),
+          h('button', { class: 'btn', type: 'button', onclick: () => openMovePicker(sheetCtx.id, true) }, icon('copy'), 'Kopiuj…'))),
 
       // 4) wszystkie akcje AI w jednej siatce (wyłączane znacznikiem #poufne przez data-ai)
       (() => {
@@ -2344,9 +2355,9 @@
           mapButtons((f) => exportBranchMap(f)))),
 
       h('div', { class: 'btn-row' },
-        h('button', { class: 'btn danger', type: 'button', onclick: () => deleteFromSheet() }, icon('trash'), 'Usuń'),
-        h('button', { class: 'btn primary', type: 'button', onclick: () => dlg.close() }, 'Gotowe'))));
+        h('button', { class: 'btn danger', type: 'button', style: 'flex:none', onclick: () => deleteFromSheet() }, icon('trash'), 'Usuń'))));
     renderSheetTags();
+    if (sheetCtx.draftTag && $('#sTag')) $('#sTag').value = sheetCtx.draftTag;
     if (dlg.open) fitSheetText();
   }
 
@@ -2534,7 +2545,7 @@
     if (placeCheck(id, destId, where, copy)) return;
     document.getElementById('moveDlg').close();
     const sh = $('#sheet');
-    if (sh.open) { sheetCtx = null; sh.close(); }   // notatka była już zapisana przy otwieraniu wyboru
+    if (sh.open) { commitSheet(); sheetCtx = null; sh.close(); }   // szkic notatki zapisujemy dopiero, gdy przeniesienie naprawdę następuje
     relocate(id, destId, where, copy);
   }
 
@@ -2545,7 +2556,8 @@
     const gtags = groups().map((g) => g.tag), g = groups().find((x) => x.key === key);
     const keep = l.node.tags.filter((t) => !gtags.includes(t));
     l.node.tags = g ? [g.tag, ...keep] : keep;
-    sheetCtx.tags = [...l.node.tags];
+    const regroup = (arr) => (g ? [g.tag, ...arr.filter((t) => !gtags.includes(t))] : arr.filter((t) => !gtags.includes(t)));
+    sheetCtx.tags = regroup(sheetCtx.tags); sheetCtx.baseTags = regroup(sheetCtx.baseTags);   // szkic tagów w oknie zostaje, zmienia się tylko grupa
     if (g) setGroupCollapsed(key, false);
     saveSettings();
   }
@@ -5773,9 +5785,10 @@ ${nodes.map(note).join('\n')}
     // arkusze: zamknięcie kliknięciem w tło; arkusz notatki zapisuje się przy zamknięciu
     for (const id of ['#sheet', '#settings', '#confirm']) {
       const d = $(id);
-      d.addEventListener('click', (e) => { if (e.target === d) d.close(); });
+      d.addEventListener('click', (e) => { if (e.target === d) { if (id === '#sheet') requestCloseSheet(); else d.close(); } });
     }
-    $('#sheet').addEventListener('close', () => { if (sheetCtx) { commitSheet(); sheetCtx = null; } render(); });
+    $('#sheet').addEventListener('close', () => { sheetCtx = null; render(); });   // zamknięcie bez „Zapisz” odrzuca szkic
+    $('#sheet').addEventListener('cancel', (e) => { if (sheetDirty()) { e.preventDefault(); requestCloseSheet(); } });   // Esc przy niezapisanych zmianach: pytanie
     $('#settings').addEventListener('close', () => render());
 
     $('#fileIn').addEventListener('change', (e) => {
