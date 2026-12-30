@@ -6,6 +6,7 @@
   const KEY_SETTINGS = 'drzewko.settings.v1';
   const CONF_TAG = 'poufne';                // wbudowany tag: notatki z tym tagiem nigdy nie trafiają do AI
   const KEY_REV = 'drzewko.rev.v1';        // znacznik ostatniego zapisu notatek (wykrywanie zmian z innego okna)
+  let inboxSeen = new Set();
   let myRev = '';                           // znacznik zapisu, który zna to okno
   const newRev = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
   // Kolorystyki (definicje kolorów: style.css, [data-palette]); c = [akcent jasny, akcent ciemny] — tylko do podglądu w ustawieniach
@@ -269,7 +270,8 @@
   function loadAll() {
     try {
       const raw = localStorage.getItem(KEY_NOTES);
-      if (raw) { const d = JSON.parse(raw); state.roots = sanitizeNodes(Array.isArray(d) ? d : d.roots); state.trash = sanitizeTrash(Array.isArray(d) ? [] : d.trash); }
+      if (raw) { const d = JSON.parse(raw); inboxSeen = new Set(Array.isArray(d.inboxSeen) ? d.inboxSeen : []);
+    state.roots = sanitizeNodes(Array.isArray(d) ? d : d.roots); state.trash = sanitizeTrash(Array.isArray(d) ? [] : d.trash); }
     } catch (e) { console.warn('Nie udało się wczytać notatek', e); }
     migrateInbox();
     try { myRev = localStorage.getItem(KEY_REV) || ''; } catch (e) { myRev = ''; }
@@ -308,13 +310,14 @@
       // zanim ją nadpiszemy.
       if ((localStorage.getItem(KEY_REV) || '') !== myRev) rescueForeign();
       const rev = newRev();
-      localStorage.setItem(KEY_NOTES, JSON.stringify({ v: 1, rev, roots: state.roots, trash: state.trash }));
+      localStorage.setItem(KEY_NOTES, JSON.stringify({ v: 1, rev, inboxSeen: [...inboxSeen], roots: state.roots, trash: state.trash }));
       try { localStorage.setItem(KEY_REV, rev); } catch (e) { /* rev jest też w samych danych */ }
       myRev = localStorage.getItem(KEY_REV) || '';
       ok = true;
     } catch (e) { /* obsłużone niżej */ }
     showSaveError(!ok);
     if (ok) bkAfterSave();
+    return ok;
   }
 
   // Trwały baner, gdy zapis się nie udaje (np. pełna pamięć) — toast znika po kilku sekundach i łatwo go przeoczyć.
@@ -344,6 +347,7 @@
     if (dragging) { setTimeout(syncFromStorage, 600); return; }   // nie przebudowuj listy w trakcie gestu
     try { d = JSON.parse(localStorage.getItem(KEY_NOTES) || 'null'); } catch (e) { return; }
     if (!d) return;
+    inboxSeen = new Set(Array.isArray(d.inboxSeen) ? d.inboxSeen : []);
     state.roots = sanitizeNodes(Array.isArray(d) ? d : d.roots);
     state.trash = sanitizeTrash(Array.isArray(d) ? [] : d.trash);
     myRev = rev;
@@ -739,7 +743,68 @@
     clearTimeout(dbxTimer); dbxDrop(); dbxStatus = ''; dbxMsg = '';
   }
 
+  let inboxBusy = false;
+  async function checkInbox(manual = false) {
+    if (inboxBusy || !dbxConnected() || (!manual && (!dbx.inbox || document.hidden || !navigator.onLine))) return;
+    inboxBusy = true;
+    const session = dbx.refresh;
+    const pending = new Set(), roots = [];
+    let skipped = 0;
+    try {
+      let cursor;
+      do {
+        const response = await dbxFetch(DBX.API + '/2/files/list_folder' + (cursor ? '/continue' : ''), {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(cursor ? { cursor } : { path: '/Inbox' })
+        });
+        const page = await response.json();
+        for (const file of page.entries) {
+          if (file['.tag'] !== 'file' || !/\.md$/i.test(file.name) || inboxSeen.has(file.id) || pending.has(file.id)) continue;
+          if (file.size > 300000) { skipped++; continue; }
+          try {
+            const res = await dbxFetch(DBX.CONTENT + '/2/files/download', {
+              method: 'POST', headers: { 'Dropbox-API-Arg': dbxArg({ path: file.id }) }
+            });
+            const nodes = parseMarkdown(await res.text());
+            if (!nodes.length) { skipped++; continue; }
+            roots.push(...nodes);
+            pending.add(file.id);
+          } catch { skipped++; }
+        }
+        cursor = page.has_more && page.cursor;
+      } while (cursor);
+      if (session !== dbx.refresh || (!manual && !dbx.inbox)) return;
+      if (!pending.size) {
+        if (manual) toast(skipped ? 'Pominięte pliki: ' + skipped : 'Brak nowych notatek w Dropbox.');
+        return;
+      }
+      if ((localStorage.getItem(KEY_REV) || '') !== myRev) throw Error();
+      const before = state.roots;
+      state.roots = before.concat(roots);
+      pending.forEach(id => inboxSeen.add(id));
+      if (!saveNotes()) {
+        state.roots = before;
+        pending.forEach(id => inboxSeen.delete(id));
+        return;
+      }
+      render();
+      toast('Dropbox • Dodano pliki: ' + pending.size + (skipped ? ', pominięto: ' + skipped : ''), {
+        action: 'Cofnij', duration: 7000,
+        onAction: () => {
+          state.roots = state.roots.filter(node => !roots.includes(node));
+          saveNotes(); render();
+        }
+      });
+    } catch {
+      if (manual) toast('Nie udało się sprawdzić Inbox. Sprawdź połączenie i folder /Inbox w Dropbox.');
+    } finally { inboxBusy = false; }
+  }
+
   function dbxInit() {
+    setTimeout(() => checkInbox(), 8000);
+    setInterval(() => checkInbox(), 60000);
+    window.addEventListener('online', () => checkInbox());
+    document.addEventListener('visibilitychange', () => checkInbox());
     dbxHandleRedirect().then((handled) => { if (!handled && dbxConnected()) setTimeout(() => dbxUpload(), 4000); });
     window.addEventListener('online', () => { if (dbxConnected() && dbxStatus === 'err') dbxUpload(); });
     document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden' && dbxConnected()) { clearTimeout(dbxTimer); dbxUpload(); } });
@@ -766,6 +831,11 @@
           : dbxStatus ? 'Problem z kopią: ' + dbxMsg : 'Połączono. Kopia wyśle się po najbliższej zmianie notatek (lub kliknij „Wyślij teraz”).';
         kids.push(
           h('p', { class: 'hint', style: 'margin-top:0' }, 'Połączono z Dropbox. ' + st),
+          h('label', {}, h('input', { type: 'checkbox', checked: dbx.inbox ? '' : null,
+            onchange: e => { dbx.inbox = e.target.checked; dbxSave(); if (dbx.inbox) checkInbox(true); } }),
+            ' Automatycznie pobieraj notatki z /Inbox'),
+          h('p', { class: 'hint' }, 'Każdy nowy plik .md do 300 kB zostanie dodany raz na tym urządzeniu. Pliki w Inbox pozostają jawne także przy szyfrowaniu kopii.'),
+          h('button', { type: 'button', class: 'btn', onclick: () => checkInbox(true) }, 'Pobierz z Inbox teraz'),
           h('label', { class: 'field' }, h('span', { class: 'lbl' }, 'Nazwa tego urządzenia (nazwa pliku kopii)'),
             h('input', { type: 'text', value: dbxDev(), maxlength: '30', autocomplete: 'off', autocapitalize: 'none', spellcheck: 'false',
               onchange: (e) => {
