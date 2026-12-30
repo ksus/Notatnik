@@ -243,6 +243,7 @@
         created: validIso(n.created),
         tags: Array.isArray(n.tags) ? uniq(n.tags.map(cleanTag).filter(Boolean)) : [],
         collapsed: !!n.collapsed,
+        ...(n.unread ? { unread: true } : {}),
         fav: !!n.fav,
         ...(n.pinned ? { pinned: Math.max(1, Number(n.pinned) || 1) } : {}),   // przypięte: skrót pod nagłówkiem (czas przypięcia = kolejność)
         ...(n.voice ? { voice: true } : {}),   // wpis dodany głosem (ikona mikrofonu)
@@ -779,11 +780,16 @@
         return;
       }
       if ((localStorage.getItem(KEY_REV) || '') !== myRev) throw Error();
-      const before = state.roots;
-      state.roots = before.concat(roots);
+      const existing = findInbox();
+      const inbox = existing || makeNode(INBOX, ['inbox']);
+      const before = inbox.children;
+      for (const node of roots) node.unread = true;
+      inbox.children = before.concat(roots);
+      if (!existing) state.roots.push(inbox);
       pending.forEach(id => inboxSeen.add(id));
       if (!saveNotes()) {
-        state.roots = before;
+        inbox.children = before;
+        if (!existing) state.roots.pop();
         pending.forEach(id => inboxSeen.delete(id));
         return;
       }
@@ -791,7 +797,11 @@
       toast('Dropbox • Dodano pliki: ' + pending.size + (skipped ? ', pominięto: ' + skipped : ''), {
         action: 'Cofnij', duration: 7000,
         onAction: () => {
-          state.roots = state.roots.filter(node => !roots.includes(node));
+          const current = locate(inbox.id)?.node;
+          if (!current) return;
+          const ids = new Set(roots.map(node => node.id));
+          current.children = current.children.filter(node => !ids.has(node.id));
+          if (!existing && !current.children.length && current.text === INBOX && state.focusId !== current.id) removeNode(current.id);
           saveNotes(); render();
         }
       });
@@ -801,11 +811,10 @@
   }
 
   function dbxInit() {
-    setTimeout(() => checkInbox(), 8000);
-    setInterval(() => checkInbox(), 60000);
-    window.addEventListener('online', () => checkInbox());
-    document.addEventListener('visibilitychange', () => checkInbox());
-    dbxHandleRedirect().then((handled) => { if (!handled && dbxConnected()) setTimeout(() => dbxUpload(), 4000); });
+    dbxHandleRedirect().then((handled) => {
+      if (dbx.inbox) checkInbox();
+      if (!handled && dbxConnected()) setTimeout(() => dbxUpload(), 4000);
+    });
     window.addEventListener('online', () => { if (dbxConnected() && dbxStatus === 'err') dbxUpload(); });
     document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden' && dbxConnected()) { clearTimeout(dbxTimer); dbxUpload(); } });
   }
@@ -832,10 +841,9 @@
         kids.push(
           h('p', { class: 'hint', style: 'margin-top:0' }, 'Połączono z Dropbox. ' + st),
           h('label', {}, h('input', { type: 'checkbox', checked: dbx.inbox ? '' : null,
-            onchange: e => { dbx.inbox = e.target.checked; dbxSave(); if (dbx.inbox) checkInbox(true); } }),
-            ' Automatycznie pobieraj notatki z /Inbox'),
+            onchange: e => { dbx.inbox = e.target.checked; dbxSave(); } }),
+            ' Sprawdzaj /Inbox przy uruchomieniu'),
           h('p', { class: 'hint' }, 'Każdy nowy plik .md do 300 kB zostanie dodany raz na tym urządzeniu. Pliki w Inbox pozostają jawne także przy szyfrowaniu kopii.'),
-          h('button', { type: 'button', class: 'btn', onclick: () => checkInbox(true) }, 'Pobierz z Inbox teraz'),
           h('label', { class: 'field' }, h('span', { class: 'lbl' }, 'Nazwa tego urządzenia (nazwa pliku kopii)'),
             h('input', { type: 'text', value: dbxDev(), maxlength: '30', autocomplete: 'off', autocapitalize: 'none', spellcheck: 'false',
               onchange: (e) => {
@@ -1170,7 +1178,24 @@
   }
 
   /* ================= Render ================= */
+  function markRead(node) {
+    if (!node?.unread) return;
+    delete node.unread;
+    if (!saveNotes()) node.unread = true;
+  }
+
+  function unreadBadge(count, dot = false) {
+    if (!count) return null;
+    return h('span', { class: 'unread-badge', role: 'img',
+      'aria-label': dot ? 'Nieprzeczytana' : 'Nieprzeczytane w Inbox: ' + count,
+      style: 'display:inline-grid;place-items:center;vertical-align:middle;border-radius:999px;background:#c02642;color:white;margin-right:6px;font:bold 12px/1 system-ui;' +
+        (dot ? 'width:9px;height:9px' : 'min-width:20px;height:20px;padding:0 4px;box-sizing:border-box')
+    }, dot ? '' : String(count));
+  }
+
+  let renderedInbox;
   function render() {
+    renderedInbox = findInbox();
     const tree = $('#tree');
     const filtering = isFiltering();
     const q = filterQuery();
@@ -1384,6 +1409,7 @@
     // zapamiętujemy przewinięcie poziomu, który opuszczamy; przy wyjściu („wstecz”) wracamy do miejsca, w którym skończyliśmy
     if (!isFiltering() && !isArch()) scrollMemo.set(state.focusId || '', $('#main').scrollTop);
     const restore = anim === 'nav-back' && !back ? (scrollMemo.get(id || '') || 0) : 0;
+    if (id) markRead(locate(id)?.node);
     state.focusId = id; state.targetId = id;
     $('#main').scrollTop = 0;
     render();
@@ -1533,7 +1559,7 @@
     return h('div', { class: 'row' + (depth === 0 ? ' top' : '') + (n.id === state.targetId ? ' target' : '') + (ghost ? ' ghost' : '') },
       hasKids
         ? h('button', { class: 'toggle' + (open ? ' open' : ''), type: 'button', 'aria-label': open ? 'Zwiń' : 'Rozwiń',
-            onclick: () => { n.collapsed = !n.collapsed; saveNotes(); render(); } }, icon('chev'))
+            onclick: () => { n.collapsed = !n.collapsed; if (!n.collapsed) delete n.unread; saveNotes(); render(); } }, icon('chev'))
         : h('span', { class: 'toggle-spacer' }),
       h('span', { class: 'prefix', 'aria-hidden': 'true' }, '-'.repeat(depth + 1)),
       h('div', {
@@ -1552,6 +1578,7 @@
           const task = taskOf(n.text);
           const sm = studyMap.get(n.id);   // pytania i etapy studium 3xZ mają kolor etapu
           return h('span', { class: 'text' + (task && task.done ? ' done' : '') + (sm ? (sm.stage ? ' stage' : ' q') + ' st-' + sm.k : '') },
+            n === renderedInbox ? unreadBadge(n.children.filter(c => c.unread).length) : unreadBadge(n.unread, true),
             depth === 0 && isStudyNode(n) && studyInfo(n) ? h('span', { class: 'study-ico', 'aria-hidden': 'true' }, icon('book', '1.05em')) : null,   // ikona książki tylko przy studiach ze struktury 3xZ
             task ? h('button', {
               class: 'cb' + (task.done ? ' on' : ''), type: 'button', role: 'checkbox', 'aria-checked': String(task.done),
@@ -2222,6 +2249,7 @@
 
   function openNodeSheet(id) {
     const loc = locate(id); if (!loc) return;
+    if (loc.node.unread) { markRead(loc.node); render(); }
     sheetCtx = { id, tags: [...loc.node.tags], baseText: loc.node.text, baseTags: [...loc.node.tags] };
     renderNodeSheet();
     $('#sheet').showModal();
@@ -5432,6 +5460,7 @@ ${nodes.map(note).join('\n')}
       inbox = findInbox();
       if (!inbox) { inbox = addNode(null, INBOX + ' #inbox'); created = true; }
       node = inbox && addNode(inbox.id, text);
+      if (node) node.unread = true;
     } else node = addNode(null, text);
     if (!node) { toast('Nie udało się dodać wpisu.'); return; }
     saveNotes(); render(); flash(node.id);
@@ -5545,6 +5574,7 @@ ${nodes.map(note).join('\n')}
       item('book', 'Biblia', () => openBible()),
       item('book', 'Studium Biblii (3xZ)', openStudies),
       item('pulpit', 'Nowe kazanie', newSermon),
+      dbxConnected() ? item('download', 'Odśwież Inbox z Dropbox', () => checkInbox(true)) : null,
       item('upload', 'Wklej ze schowka (.md)', pasteFromClipboard),
       item('camera', 'Notatka ze zdjęcia', openPhotoDialog),
       item('file', 'Notatka z tekstu (AI)', openTextDialog),
